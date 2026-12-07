@@ -21,132 +21,19 @@ JSON格式示例:
 }
 """
 
-import json
-import logging
-import re
-import uuid
-from typing import Any
+# TOMBSTONE: 数据已由 0025_backfill_legacy_data 接管,勿在此重加逻辑。
+# 历史背景:git 分叉合并期间本迁移 operations 被剥空(见下方 Stripped 注释);
+# 原 parse_text_payment_record / migrate_paid_record_forward /
+# migrate_paid_record_backward 三函数已随墓碑化删除。0010 为 0019_merge 的
+# 传递祖先(链:0009 → 0010_migrate → 0011_remove_contract_total_quantity →
+# 0012_update_contract_warranty_period_default → 0013 → 0014 → 0015 → 0016 →
+# 0017 → 0018 → 0019_merge),生产库已按空 operations 记录 applied,墓碑化
+# 不影响任何库的迁移图;fresh 库 operations 本为空。
+# 文本→JSON 转换现由 0025 操作 4(backfill_paid_records)唯一实现,与运行期
+# 共用单一 parser/构造(DR-1):utils/payment_record.py +
+# apps/assetmanagement/services/payment_record.py。
 
 from django.db import migrations
-
-from core.error_reporting import exception_type
-
-
-logger = logging.getLogger(__name__)
-
-
-def parse_text_payment_record(text_record: str) -> dict[str, Any]:
-    """
-    解析文本格式的支付记录
-
-    Args:
-        text_record: 文本格式的支付记录
-
-    Returns:
-        解析后的JSON格式支付记录
-    """
-    default_record = {"payments": [], "total_paid": 0, "last_payment_date": None}
-
-    if not text_record or not text_record.strip():
-        return default_record
-
-    # 解析文本格式
-    # 格式: "2024-01-15 10:00:00: 付款 10000 元 - 首付款\n"
-    pattern = r'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}): 付款 ([\d.]+) 元(?: - (.+))?'
-    matches = re.findall(pattern, text_record)
-
-    payments = []
-    total_paid = 0
-
-    for date_str, amount_str, description in matches:
-        try:
-            amount = float(amount_str)
-        except ValueError:
-            continue
-
-        payments.append({
-            "id": str(uuid.uuid4()),
-            "date": date_str.split(' ')[0],  # 只取日期部分
-            "amount": amount,
-            "description": description.strip() if description else "",
-            "status": "approved",  # 历史记录默认为已审核
-            "created_at": date_str,
-            "payment_method": "bank_transfer",
-            "operator": "system"
-        })
-        total_paid += amount
-
-    return {
-        "payments": payments,
-        "total_paid": total_paid,
-        "last_payment_date": payments[-1]["date"] if payments else None
-    }
-
-
-def migrate_paid_record_forward(apps, schema_editor):
-    """正向迁移:将文本格式支付记录迁移为JSON格式"""
-    Contract = apps.get_model('assetmanagement', 'Contract')
-
-    migrated_count = 0
-    skipped_count = 0
-    error_count = 0
-
-    for contract in Contract.objects.filter(paid_record__isnull=False).exclude(paid_record=''):
-        old_record = contract.paid_record
-
-        # 跳过已经是JSON格式的记录
-        try:
-            parsed = json.loads(old_record)
-            if isinstance(parsed, dict) and 'payments' in parsed:
-                skipped_count += 1
-                continue
-        except (json.JSONDecodeError, TypeError):
-            pass
-
-        # 解析文本格式
-        try:
-            new_record = parse_text_payment_record(old_record)
-            contract.paid_record = json.dumps(new_record, ensure_ascii=False, default=str)
-
-            # 同步更新amount_paid
-            contract.amount_paid = new_record["total_paid"]
-
-            # 更新has_payment标志
-            contract.has_payment = len(new_record["payments"]) > 0
-
-            contract.save(update_fields=['paid_record', 'amount_paid', 'has_payment', 'updated_at'])
-            migrated_count += 1
-        except Exception as e:
-            # 【MA-17】print 吞错改 logger(异常原文不落盘,只记类型),失败计数既有
-            logger.error("迁移合同%s失败: %s", contract.contract_code, exception_type(e))
-            error_count += 1
-
-    logger.info("迁移完成: 成功%s条, 跳过%s条, 失败%s条", migrated_count, skipped_count, error_count)
-
-
-def migrate_paid_record_backward(apps, schema_editor):
-    """反向迁移:将JSON格式支付记录迁移回文本格式"""
-    Contract = apps.get_model('assetmanagement', 'Contract')
-
-    for contract in Contract.objects.filter(paid_record__isnull=False).exclude(paid_record=''):
-        try:
-            record = json.loads(contract.paid_record)
-            if not isinstance(record, dict) or 'payments' not in record:
-                continue
-        except (json.JSONDecodeError, TypeError):
-            continue
-
-        lines = []
-        for payment in record.get('payments', []):
-            if payment.get('status') == 'deleted':
-                continue
-            line = f"{payment['created_at']}: 付款 {payment['amount']} 元"
-            if payment.get('description'):
-                line += f" - {payment['description']}"
-            lines.append(line)
-
-        contract.paid_record = '\n'.join(lines) + '\n' if lines else ''
-        contract.save(update_fields=['paid_record', 'updated_at'])
 
 
 class Migration(migrations.Migration):

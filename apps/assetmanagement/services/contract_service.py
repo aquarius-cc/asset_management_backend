@@ -6,12 +6,10 @@
 
 import copy
 import json
-import uuid
 from decimal import Decimal
 from typing import Any
 
 from django.db import IntegrityError, transaction
-from django.utils import timezone
 
 from apps.assetmanagement.models import Contract
 from apps.assetmanagement.selectors import AssetSelector, ContractSelector
@@ -21,66 +19,57 @@ from apps.assetmanagement.services.contract_payment_audit import (
     log_payment_batch_summary,
     log_payment_deleted,
 )
+from apps.assetmanagement.services.payment_record import (
+    build_payment_entry as _build_payment_entry,
+)
+from apps.assetmanagement.services.payment_record import (
+    calculate_amount_unpaid,
+)
+from apps.assetmanagement.services.payment_record import (
+    sum_active_paid as _sum_active_paid,
+)
 from apps.assetmanagement.state_machine.contract_fsm import ContractFSM, ContractInvalidTransitionError
 from core.audit_service import GenericAuditService
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
 from core.exceptions import AppValidationError, ResourceConflictError, re_raise_or_map_integrity_error
+from utils.payment_record import parse_text_payment_records
 
 
 def _parse_paid_record(raw: str | None) -> dict[str, Any]:
-    """解析 paid_record,兼容纯文本旧格式"""
+    """解析 paid_record,兼容纯文本旧格式(不变量:恒返回含 payments 的 dict)。
+
+    - JSON dict:缺 payments 键补 [];已有键原样返回——含 {"payments": null}
+      形态(见下方 # KNOWN,不加固、不漂移)。
+    - JSON 数组/标量/null:→ {"payments": []}(与旧实现 TypeError/JSONDecodeError
+      捕获后的口径等价,显式化)。
+    - 纯文本(JSONDecodeError/TypeError):经共享 parser 解析(DR-1,与 0025
+      迁移回填同一实现),构造 pending 条目。
+
+    【G5 双路分叉】运行期文本回退 = pending + created_at=now(新录入待审核);
+    0025 迁移回填 = approved + created_at=recorded_at(历史记录默认已审核)。
+    同一文本行经两条路结果不同,系有意设计,双向测试锁定。
+
+    # KNOWN: {"payments": null} 时 .get("payments", []) 返回 None,下游
+    # _sum_active_paid/append 将抛 TypeError——范围外,本批不加固(行为不变)。
+    """
     if not raw:
         return {"payments": []}
     try:
         data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        items = parse_text_payment_records(raw)
+        return {
+            "payments": [
+                _build_payment_entry(i["amount"], i["description"], payment_date=i["date"], status="pending")
+                for i in items
+            ]
+        }
+    if isinstance(data, dict):
         if "payments" not in data:
             data["payments"] = []
-        return data  # type: ignore[no-any-return]
-    except (json.JSONDecodeError, TypeError):
-        return {"payments": []}
-
-
-def _build_payment_entry(
-    amount: Decimal,
-    description: str = "",
-    *,
-    payment_date: str | None = None,
-    payment_method: str = "bank_transfer",
-    status: str = "pending",
-) -> dict[str, Any]:
-    """构造单条付款记录(DR-1: 期初已付与常规付款共用同一构造函数)
-
-    payment_date 缺省取当天(BF-054: 原实现硬编码 timezone.now,历史付款无法回填真实日期)。
-    created_at 恒为「录入时间」,与 payment_date(付款发生时间)语义分离。
-    """
-    return {
-        "id": f"pay_{uuid.uuid4().hex[:12]}",
-        "date": payment_date or timezone.now().strftime("%Y-%m-%d"),
-        "amount": str(amount),
-        "description": description,
-        "payment_method": payment_method,
-        "status": status,
-        "created_at": timezone.now().isoformat(),
-    }
-
-
-def _sum_active_paid(payments: list[Any]) -> Decimal:
-    """汇总非 deleted 付款金额
-
-    【Q-A 口径】含 pending,语义为「已登记付款额」而非「已核销额」——与既有
-    add_payment_record 行为一致(新增即计入),故 delete 时扣减、approve 时不变。
-    """
-    total = Decimal("0")
-    for payment in payments:
-        if not isinstance(payment, dict) or payment.get("status") == "deleted":
-            continue
-        try:
-            total += Decimal(str(payment.get("amount", "0")))
-        except ArithmeticError:
-            # 旧格式纯文本记录无合法 amount,跳过该条而非中断整笔重算
-            continue
-    return total
+        return data
+    return {"payments": []}
 
 
 def _recalc_paid_amounts(contract: Contract) -> None:
@@ -89,16 +78,17 @@ def _recalc_paid_amounts(contract: Contract) -> None:
     【为何必须单一实现】此前仅 add_payment_record 做「增量 + 重算」,而
     delete_payment_record / approve_payment_record 只改 paid_record 不动金额,
     软删一笔付款后 amount_paid 仍含该笔且永不回落。三处现共用本函数。
+    【DR-1】构造/汇总/未付计算已抽至 services/payment_record.py(函数体原样
+    迁移,Q-A 口径不变,与 0025 回填共用同一实现)。
     """
     payments = _parse_paid_record(contract.paid_record).get("payments", [])
     contract.amount_paid = _sum_active_paid(payments)
-    if (
-        contract.contract_status in ("settlement_done", "final_check", "project_finished")
-        and contract.settlemented_price
-    ):
-        contract.amount_unpaid = contract.settlemented_price - contract.amount_paid
-    else:
-        contract.amount_unpaid = (contract.contract_amount or 0) - contract.amount_paid
+    contract.amount_unpaid = calculate_amount_unpaid(
+        contract.contract_status,
+        contract.settlemented_price,
+        contract.contract_amount,
+        contract.amount_paid,
+    )
 
 
 def _apply_opening_paid(contract: Contract, opening_paid: str | int | float | Decimal | None) -> None:

@@ -111,3 +111,45 @@ class TestGetAuthUserByUsername:
 
     def test_missing_returns_none(self, db):
         assert PermissionService.get_auth_user_by_username("ghost_m41") is None
+
+
+@pytest.mark.django_db
+class TestRoleSelectorListRoles:
+    """[批次1/S3] list_roles search 语义锚定（search 门面参数 Selector 收敛，DR-3）"""
+
+    def test_no_arg_returns_active_roles_zero_regression(self, db):
+        Role.objects.create(role_code="s3_role_a", role_name="S3角色A", role_level=1)
+        Role.objects.create(role_code="s3_role_b", role_name="S3角色B", role_level=2)
+        Role.objects.create(role_code="s3_gone", role_name="S3已删", role_level=3, is_deleted=True)
+
+        # 动态库真值对照（先红跑实测：fresh 库含 5 条 RBAC 种子角色——硬编码
+        # 名单断言脆弱；独立计算使断言基准独立于实现）+ 软删排除显式断言
+        codes = {r.role_code for r in RoleSelector.list_roles()}
+
+        assert codes == {r.role_code for r in Role.objects.filter(is_deleted=False)}
+        assert "s3_gone" not in codes
+
+    def test_search_hits_code_and_name_icontains_or(self, db):
+        Role.objects.create(role_code="s3alphacode", role_name="普通角色名", role_level=1)
+        Role.objects.create(role_code="other_code", role_name="S3 Alpha 名称", role_level=2)
+        Role.objects.create(role_code="zzz_code", role_name="无关联名称", role_level=3)
+
+        # 编码面命中（大小写不敏感）
+        assert {r.role_code for r in RoleSelector.list_roles(search="S3ALPHA")} == {"s3alphacode"}
+        # 名称面命中
+        assert {r.role_code for r in RoleSelector.list_roles(search="alpha 名称")} == {"other_code"}
+
+    def test_search_miss_returns_empty(self, db):
+        Role.objects.create(role_code="s3_keep", role_name="保留角色", role_level=1)
+
+        assert list(RoleSelector.list_roles(search="zzz_not_exist")) == []
+
+    @pytest.mark.parametrize("blank", ["", "   ", None])
+    def test_blank_or_none_means_no_filter(self, db, blank):
+        Role.objects.create(role_code="s3_blank_a", role_name="空白甲", role_level=1)
+        Role.objects.create(role_code="s3_blank_b", role_name="空白乙", role_level=2)
+
+        codes = {r.role_code for r in RoleSelector.list_roles(search=blank)}
+
+        # 动态库真值对照（含 RBAC 种子角色，见 no_arg 用例注释）
+        assert codes == {r.role_code for r in Role.objects.filter(is_deleted=False)}

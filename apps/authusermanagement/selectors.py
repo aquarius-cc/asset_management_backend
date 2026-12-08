@@ -4,7 +4,7 @@
 提供用户数据的查询方法
 """
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from apps.authusermanagement.models import AuthUser
 
@@ -62,14 +62,30 @@ class AuthUserSelector:
         return AuthUser.objects.filter(auth_is_active=True)
 
     @staticmethod
-    def list_all_users() -> QuerySet[AuthUser]:
+    def list_all_users(search: str | None = None) -> QuerySet[AuthUser]:
         """
-        获取所有用户
+        获取所有用户（[批次1/S3 search 启用] 支持关键词过滤）
+
+        [批次1/S3 search 启用] search 门面参数由 views.list 透传（此前 baseline 仅
+        声明而运行时从不消费——list() 绕过 filter_queryset 且全 app 无 search_fields）。
+        DR-3 收敛：icontains 跨字段 OR，字段集对齐 admin.py 检索面；
+        空白/缺失 = 不过滤（strip 归一）。
+
+        Args:
+            search: 搜索关键词（可选）
 
         Returns:
-            QuerySet[AuthUser]: 所有用户查询集
+            QuerySet[AuthUser]: 用户查询集
         """
-        return AuthUser.objects.all()
+        queryset = AuthUser.objects.all()
+        keyword = search.strip() if search else ""
+        if keyword:
+            queryset = queryset.filter(
+                Q(auth_username__icontains=keyword)
+                | Q(email__icontains=keyword)
+                | Q(auth_phone__icontains=keyword)
+            )
+        return queryset
 
     @staticmethod
     def get_user_by_email(email: str) -> AuthUser | None:

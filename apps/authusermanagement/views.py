@@ -113,7 +113,10 @@ class AuthUserViewSet(viewsets.ModelViewSet):  # type: ignore[type-arg]
 
     def list(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """列出所有用户"""
-        queryset = AuthUserSelector.list_all_users()
+        # [批次1/S3 search 启用] search 透传，Selector 层收敛（DR-3）。docstring 刻意
+        # 保持原样：spectacular 以 action docstring 为端点 description，改动即 baseline
+        # schema 漂移（重导出实测 :11409 单行 diff 直证；零 diff 是本批预期判据）。
+        queryset = AuthUserSelector.list_all_users(search=request.query_params.get("search"))
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)

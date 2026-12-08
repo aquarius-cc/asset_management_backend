@@ -88,6 +88,16 @@ class RoleViewSet(ResponseWrapperMixin, viewsets.ModelViewSet):  # type: ignore[
             return RoleCreateUpdateSerializer
         return RoleSerializer
 
+    def get_queryset(self) -> Any:
+        # [批次1/S3 search 启用] list 路径唯一取行入口：search 经 RoleSelector.list_roles
+        # 收敛（DR-3）。仅 list 动作消费 search——非 list 动作（retrieve/update/destroy
+        # 经 get_object）保持现行为（防有效角色被 search 参数滤出 404）。
+        # schema 离线导出无认证上下文，none() 仅供 spectacular 解析模型（同 UserRoleViewSet 守卫模式）。
+        if getattr(self, "swagger_fake_view", False):
+            return Role.objects.none()
+        search = self.request.query_params.get("search") if self.action == "list" else None
+        return RoleSelector.list_roles(search)
+
     def destroy(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """软删除角色(M-29: 守卫下沉 RoleService.delete_role;C1 修复保持:重写 destroy 而非 perform_destroy)"""
         try:

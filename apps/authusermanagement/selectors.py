@@ -81,9 +81,7 @@ class AuthUserSelector:
         keyword = search.strip() if search else ""
         if keyword:
             queryset = queryset.filter(
-                Q(auth_username__icontains=keyword)
-                | Q(email__icontains=keyword)
-                | Q(auth_phone__icontains=keyword)
+                Q(auth_username__icontains=keyword) | Q(email__icontains=keyword) | Q(auth_phone__icontains=keyword)
             )
         return queryset
 

@@ -63,7 +63,5 @@ class TestRoleListSearchPassthrough:
     def test_retrieve_with_search_param_unaffected_gating(self, admin_client, role_rows):
         """门控守卫：retrieve+?search 不消费 search——有效角色不被滤出 404（现行为不变式）"""
         role = Role.objects.get(role_code="s3_role_alpha")
-        resp = admin_client.get(
-            reverse("roles-detail", kwargs={"pk": role.pk}), {"search": "zzz_not_exist"}
-        )
+        resp = admin_client.get(reverse("roles-detail", kwargs={"pk": role.pk}), {"search": "zzz_not_exist"})
         assert resp.status_code == status.HTTP_200_OK, resp.data

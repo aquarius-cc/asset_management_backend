@@ -1,10 +1,10 @@
 
 ---
 
-### 📄 文档 2：后端子引擎 `/asset_management_backend/AGENTS.md` (v9.3.2)
+### 📄 文档 2：后端子引擎 `/asset_management_backend/AGENTS.md` (v9.3.4)
 
 # 后端 AI 执行子引擎配置 (Backend Engine)
-> 版本：v9.3.3 | 最后更新：2026-10-12
+> 版本：v9.3.4 | 最后更新：2026-12-08
 > 职责：Django/DRF 代码生成、ORM 规范、状态机逻辑、后端测试门禁、代码规模与复杂度管控
 
 ## §1 核心执行协议
@@ -23,7 +23,12 @@
 5. **View**：仅接收请求、调用 Service、返回 Response，使用 `@extend_schema` 生成文档。
 
 ### 1.3 硬性代码标准与质量门禁
-- **格式化与类型检查**：必须通过 `ruff check .` 和 `mypy . --strict`。
+- **格式化与类型检查**：必须通过 `ruff check .`、`ruff format --check .` 和 `mypy . --strict`。
+  **口径注记（v9.3.4 / 批次1 第二段 CI 实证）**：CI 的 `backend-lint` 作业跑**两条 ruff 口径**——
+  `ruff check .`（lint）与 `ruff format --check .`（格式化，只检不改）。二者独立：lint 绿不代表
+  format 绿（ruff format 对多行表达式有合并偏好，如 Q 链、跨行函数调用）。本地须**两条都跑**；
+  事故实证——批次1 第二段 CI（run 48058206109）`ruff format --check .` 红，本地只跑 `ruff check`
+  漏 format 口径，两文件（selectors.py Q 链 / test_role_search_support 跨行调用）未格式化（订正 d0fc31f）。
   **复核要求（根级 CT-7）**：执行前须比对 `pip list` 与 `requirements/dev.txt` 声明的
   `mypy` / `django-stubs` / `djangorestframework-stubs` / `types-channels` 版本是否一致。
   不一致时**先 `pip install -r requirements/dev.txt` 对齐再下结论**。本项目曾长期漂移
@@ -108,6 +113,7 @@
 - 涉及数据库表结构重命名 → 触发根级红线。
 
 ## §5 变更日志
+- v9.3.4 (2026-12-08)：**[批次1 订正] §1.3 格式化门禁补 `ruff format --check .` 口径**——CI `backend-lint` 作业实跑**两条独立 ruff 口径**（`ruff check .` lint + `ruff format --check .` 格式化只检不改），原文只载 lint 口径致本地照规则跑 `ruff check` 漏 format。事故实证：批次1 第二段 CI（run 48058206109）format 步骤红——两文件（`authusermanagement/selectors.py` Q 链多行合并偏好 / `usermanagement/tests/test_role_search_support.py` 跨行函数调用）未格式化，纯格式化订正 d0fc31f（全仓 `ruff format --check .` 已验证 exit 0）。顺带订正本文档既有版本戳漂移（索引行 v9.3.2 滞后头部 v9.3.3）。**§5.4 适用性**：本条属门禁口径补全（补齐 CI 既有强制项的文档记载，非新增/收紧——CI 早已跑 format），与 v9.3.1「同步根级/护栏索引」先例同类，不触发沙盒期。
 - v9.3.3 (2026-10-12)：同步 `backend-testing-rules.md` T7 v1.7（C批终态，人工审批双重门禁方案）——§1.3 变异测试条目改为双重门禁口径：① 绝对红线 `score ≥ 80.0`（硬地板）；② 相对基线 `score ≥ mutmut-baseline.json` 现值（防滑斜坡，防 80~基线区间静默回归）。顺带修正 v9.3.2 残留的「当前基线 68.6064」漂移——现行基线 83.25676365492598（CI 实证 run 38224467353）。沙盒期已解除（C批补测抬分达 80% 红线，用户审批 2026-10-12）。本次为恢复既定红线，非新增/收紧，不触发新 14 日沙盒期。
 
 - v9.3.2 (2026-10-10)：修复 §1.3 变异测试条目双重漂移（P1-2 口径统一，人工拍板）——① 口径矛盾：原写「通过率 ≥ 80%」与 T7 已定的「相对基线不回归」冲突（绝对红线处沙盒期），改为基线不回归表述；② 编号漂移：原引「参见 T8」，而 T8 是迁移验证，变异测试为 T7，已改正。配套：`backend-testing-rules.md` T7 升 v1.6 补注基线口径（现行 68.6064，70.44 系 WSL 旧口径）。

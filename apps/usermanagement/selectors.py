@@ -371,6 +371,37 @@ class DepartmentSelector:
         return {row.department_code: row for row in rows}
 
     @staticmethod
+    def lock_row_for_delete(code: str) -> Department | None:
+        """删除守卫专用: 行锁内读取未删除部门, 已软删/不存在返回 None。
+
+        【BF-215】锁形态照 lock_rows_for_move(M-27 部门域先例裸 select_for_update):
+        锁内复检语义, 无独立锁超时映射(同 M-27 口径)。SoftDeleteManager 自动排除软删行。
+        须在调用方 @transaction.atomic 内使用。
+
+        Args:
+            code: 部门编码
+
+        Returns:
+            锁内部门实例或 None
+        """
+        return Department.objects.select_for_update().filter(department_code=code).first()
+
+    @staticmethod
+    def has_child_departments(department: Department) -> bool:
+        """是否存在未删除的直接子部门(SoftDeleteManager 自动排除已软删行)。
+
+        【BF-215】删除守卫专用: 删除路径的裸 Model.objects.filter 预检收敛至
+        Selector(DR-3), 语义与既有批量删除预检逐字一致。
+
+        Args:
+            department: 父部门实例
+
+        Returns:
+            是否存在未删除的直接子部门
+        """
+        return Department.objects.filter(parent=department).exists()
+
+    @staticmethod
     def get_all_departments() -> list[Department]:
         """
         获取所有部门(按排序字段排序)
@@ -576,3 +607,19 @@ class RoleSelector:
         return list(
             role.role_permissions.filter(is_deleted=False).values_list("permission__permission_code", flat=True)
         )
+
+    @staticmethod
+    def list_roles(search: str | None = None) -> QuerySet[Role]:
+        """
+        角色列表查询单源（[批次1/S3 search 启用]）。
+
+        RoleViewSet.get_queryset 的 list 路径经此收敛（DR-3；search 门面参数此前
+        由 baseline 声明而无 search_fields，SearchFilter 天然空转——由声明变真实）。
+        icontains 跨字段 OR（role_code/role_name，对齐前端搜索框语义）；
+        空白/缺失 = 不过滤（strip 归一）；is_deleted=False 口径与既往类属性 queryset 逐字一致。
+        """
+        queryset = Role.objects.filter(is_deleted=False)
+        keyword = search.strip() if search else ""
+        if keyword:
+            queryset = queryset.filter(Q(role_code__icontains=keyword) | Q(role_name__icontains=keyword))
+        return queryset

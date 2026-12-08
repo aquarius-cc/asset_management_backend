@@ -32,6 +32,7 @@ from core.mixins import LoggingMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsSystemAdmin
 from utils.response_utils import error_response, success_response
+from utils.user_utils import resolve_operator
 
 
 class DepartmentViewSet(  # type: ignore[misc]
@@ -65,6 +66,13 @@ class DepartmentViewSet(  # type: ignore[misc]
     def perform_create(self, serializer) -> None:  # type: ignore[no-untyped-def]
         """【BF-204】创建委托 DepartmentService(层级/路径/sort_order/审计统一在服务层)"""
         serializer.instance = DepartmentService.create_department(dict(serializer.validated_data))
+
+    def perform_destroy(self, instance: Any) -> None:
+        """【BF-215/S1】单条删除下沉 DepartmentService,守卫/行锁/审计与批量同源"""
+        # [HALT] 删除为高危写操作,业务守卫在 Service 内(锁内复检+双守卫+审计)
+        # 权限门(IsSystemAdmin)保证已登录: request.user stubs 的 AnonymousUser 联合分支不可达
+        operator_jobcode, operator_name = resolve_operator(self.request.user)  # type: ignore[arg-type]
+        DepartmentService.delete_department(instance, operator_jobcode=operator_jobcode, operator_name=operator_name)
 
     def get_permissions(self) -> list[BasePermission]:
         """
@@ -351,4 +359,4 @@ class DepartmentViewSet(  # type: ignore[misc]
 
     batch_delete_serializer = DepartmentBatchDeleteSerializer
     batch_delete_service = DepartmentService.batch_delete_department
-    batch_delete_passes_operator = False
+    batch_delete_passes_operator = True

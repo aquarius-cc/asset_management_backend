@@ -9,7 +9,8 @@
   - move_department: 移动部门(含循环引用检测、层级约束验证、子孙路径批量更新)
   - batch_update_sort_order: 批量更新部门排序
   - batch_create_department: 批量创建部门(逐条执行,返回成功/失败详情)
-  - batch_delete_department: 批量删除部门(含员工/子部门前置校验)
+  - delete_department: 删除部门(行锁内复检员工/子部门守卫+软删+审计,单条/批量共用)
+  - batch_delete_department: 批量删除部门(共用 delete_department 实现,含员工/子部门前置校验)
 
 调用链:
   本模块被 views/department_view.py 调用
@@ -394,9 +395,62 @@ class DepartmentService:
         return BatchOperationMixin.batch_execute(dept_data_list, _create_item)
 
     @staticmethod
-    def batch_delete_department(department_codes: list[str]) -> dict[str, Any]:
+    @transaction.atomic
+    # [HALT] 高危写操作: 行锁内复检, 防并发挂员工/建子部门穿过守卫
+    def delete_department(
+        department: Department,
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> None:
+        """删除部门(软删,单条/批量共用实现,【BF-215】S1 收口)。
+
+        仅接受活跃实例;department_code 为删除唯一标识——软删后 code 可被活跃行
+        复用(部分唯一约束),传入 stale 实例将锁到新行误删(现调用方 queryset 均经
+        SoftDeleteManager 保证 active)。
+
+        流程: 行锁内重取(已软删/不存在 → NOT_FOUND) → 双守卫(DEPT_HAS_EMPLOYEES /
+        HAS_CHILD_DEPARTMENTS) → 软删(Department.save 钩子自动失效 descendants 缓存)
+        → 审计(on_commit robust 语义,失败仅计数不回滚主事务,§3 约束 8)。
+        锁形态同 M-27 lock_rows_for_move 口径(裸 select_for_update,无独立锁超时映射)。
+
+        Args:
+            department: 部门实例(仅取 department_code 供锁内重取)
+            operator_jobcode: 操作人工号(审计透传,可 None)
+            operator_name: 操作人姓名(审计透传,可 None)
         """
-        批量删除部门(硬删除,逐条独立执行)
+        locked = DepartmentSelector.lock_row_for_delete(department.department_code)
+        if not locked:
+            raise AppValidationError(
+                detail=f"部门 {department.department_code} 不存在或已删除",
+                error_code="NOT_FOUND",
+            )
+        # 检查下属员工(SoftDeleteManager 自动排除已删除)
+        if EmployeeSelector.exists_by_department(locked):
+            raise AppValidationError(
+                detail="部门下存在员工,不允许删除",
+                error_code="DEPT_HAS_EMPLOYEES",  # 4002
+            )
+        # 检查子部门(使用 parent FK)
+        if DepartmentSelector.has_child_departments(locked):
+            raise AppValidationError(detail="部门下存在子部门,不允许删除", error_code="HAS_CHILD_DEPARTMENTS")
+        locked.delete()
+        DepartmentAuditAdapter.log_delete(
+            locked.department_code, locked.department_name, operator_jobcode, operator_name
+        )
+
+    @staticmethod
+    def batch_delete_department(
+        department_codes: list[str],
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        批量删除部门(软删除,逐条独立执行)
+
+        【BF-215】与 delete_department 共用单条实现(守卫/行锁/审计同源):
+        逐条预检 NOT_FOUND → 锁内双守卫 → 软删 → 审计(operator 透传)。
 
         前置校验:
         - 部门必须存在
@@ -412,15 +466,8 @@ class DepartmentService:
             department = DepartmentSelector.get_department_by_code(dept_code)
             if not department or department.is_deleted:
                 raise AppValidationError(detail=f"部门 {dept_code} 不存在或已删除", error_code="NOT_FOUND")
-            # 检查下属员工(SoftDeleteManager 自动排除已删除)
-            if EmployeeSelector.exists_by_department(department):
-                raise AppValidationError(
-                    detail="部门下存在员工,不允许删除",
-                    error_code="DEPT_HAS_EMPLOYEES",  # 4002
-                )
-            # 检查子部门(使用 parent FK)
-            if Department.objects.filter(parent=department).exists():
-                raise AppValidationError(detail="部门下存在子部门,不允许删除", error_code="HAS_CHILD_DEPARTMENTS")
-            department.delete()
+            DepartmentService.delete_department(
+                department, operator_jobcode=operator_jobcode, operator_name=operator_name
+            )
 
         return BatchOperationMixin.batch_delete_execute(department_codes, _delete_one)

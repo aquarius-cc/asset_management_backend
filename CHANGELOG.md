@@ -18,7 +18,11 @@
 - 即将弃用的功能
 
 ### 修复 (Fixed)
-- Bug 修复
+- 部门管理单条删除守卫收口（BF-215）：`DELETE /departments/{code}/` 改经 `DepartmentService.delete_department`
+  路由（行锁内 FOR UPDATE 复检 + 员工/子部门双守卫 DEPT_HAS_EMPLOYEES / HAS_CHILD_DEPARTMENTS + AuditLog
+  delete 审计），与批量删除共用同一实现；守卫拒绝返回 400 携 `data.error_code`，成功响应契约不变。批量删除
+  审计补 operator 透传（`batch_delete_passes_operator` 翻转 True）。来源：
+  docs/Review/DeepSeekV4pro-audit-20261207.md S1（残余挂接竞态另立项 BF-216，见 Bug修复活账本）。
 
 ### 移除 (Removed)
 - 删除 `apps/assetmanagement/signals.py`（merge-audit 批次 5 / M-08）。该文件原含

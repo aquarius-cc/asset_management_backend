@@ -108,6 +108,7 @@ class HardDiskSNViewSet(  # type: ignore[misc]
             update_data=serializer.validated_data,
             operator_jobcode=resolve_operator(request.user)[0],
             operator_name=resolve_operator(request.user)[1],
+            user=request.user,
         )
         return success_response(data=HardDiskSNSerializer(harddisk).data, message="更新成功")
 

@@ -66,6 +66,22 @@ class TestCreateAssetType:
             AssetTypeService.create_asset_type({"type_code": "X", "type_name": "X", "parent": "NONEXIST_RC"})
         assert exc_info.value.error_code == "PARENT_ASSET_TYPE_NOT_FOUND"
 
+    # [批次2/M5] DRF to_field 外键 → SlugRelatedField，validated_data["parent"] 是实例；
+    # 旧 :37 filter(recordcode=实例) 字符串化后匹配不到 → 创建子级必然失败。
+    def test_create_with_parent_by_instance(self):
+        parent = AssetTypeService.create_asset_type({"type_code": "P_INST", "type_name": "父实例"})
+        child = AssetTypeService.create_asset_type({"type_code": "C_INST", "type_name": "子实例", "parent": parent})
+        assert child.level == 1
+        assert child.parent == parent
+        assert "C_INST" in child.path
+
+    def test_create_with_soft_deleted_parent_instance_raises(self):
+        parent = AssetTypeService.create_asset_type({"type_code": "P_DEL", "type_name": "父软删"})
+        parent.delete()  # 软删（is_deleted=True）
+        with pytest.raises(AppValidationError) as exc_info:
+            AssetTypeService.create_asset_type({"type_code": "C_DEL", "type_name": "子挂软删父", "parent": parent})
+        assert exc_info.value.error_code == "PARENT_ASSET_TYPE_NOT_FOUND"
+
     @patch("apps.assetmanagement.services.asset_type_service.MAX_ASSET_TYPE_LEVEL", 0)
     def test_create_exceeds_max_level_raises(self):
         _ = AssetTypeService.create_asset_type({"type_code": "L0", "type_name": "L0"})

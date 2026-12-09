@@ -247,16 +247,17 @@ class EmployeeViewSet(  # type: ignore[misc]
 
     def destroy(self, request: "Request", *args: Any, **kwargs: Any) -> "Response":
         """删除员工(含审计日志)"""
+        # [批次2/M2] 守卫下沉 EmployeeService.delete_employee 单源——对齐批量
+        # batch_delete_employee 的关联资产拦截；旧实现直走 perform_destroy 软删、无
+        # HAS_RELATED_ASSETS 守卫，资产 SET_NULL 静默清空责任人追溯。C1 修复保持：
+        # 重写 destroy 而非 perform_destroy。docstring 刻意保持原样——spectacular 以
+        # action docstring 为端点 description，改动即 baseline schema 漂移（批次1 同教训）。
         instance = self.get_object()
-        from apps.usermanagement.employee_audit_adapter import EmployeeAuditAdapter
-
-        EmployeeAuditAdapter.log_delete(
+        EmployeeService.delete_employee(
             instance.employee_jobcode,
-            instance.employee_name,
-            request.user.auth_username if hasattr(request.user, "auth_username") else None,
-            str(request.user) if hasattr(request.user, "__str__") else None,
+            operator_jobcode=(request.user.auth_username if hasattr(request.user, "auth_username") else None),
+            operator_name=str(request.user) if hasattr(request.user, "__str__") else None,
         )
-        self.perform_destroy(instance)
         return success_response(message="删除成功")
 
     def get_serializer_class(self) -> "type[Serializer[Any]]":

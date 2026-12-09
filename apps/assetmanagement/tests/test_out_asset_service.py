@@ -327,6 +327,47 @@ class TestCancelOutAssetService:
         assert asset.asset_applicant_recordcode == user
         assert asset.asset_using_location == "原地点"
 
+    # [批次2/M2] 取消出库恢复的人员快照断言：出库时派生 employee 快照 → 取消出库按
+    # original_* 恢复 user → _restore_asset_fields save 命中人员 FK → derive-both 重派生。
+    def test_cancel_restores_employee_snapshots(self, storage, asset_type, user, employee, full_scope_user):
+        asset = _make_asset(
+            storage,
+            asset_type,
+            "in_store",
+            "OUT_SVC_CNL_SNAP",
+            applicant=user,
+            manager=user,
+            using_location="原地点",
+        )
+        # 出库前：applicant/manager=user，但快照需显式派生（_make_asset 的 create 全量 save 已派生 user 快照）
+        asset.refresh_from_db()
+        assert asset.asset_applicant_name_snapshot == user.employee_name
+        assert asset.asset_applicant_jobcode_snapshot == user.employee_jobcode
+
+        outasset = OutAssetService.create_outasset(
+            _outasset_payload(asset, applicant=employee, manager=employee, using_location="出库地点"),
+            user=full_scope_user,
+        )
+        # 出库后：applicant/manager=employee → 快照派生为 employee
+        asset.refresh_from_db()
+        assert asset.asset_applicant_name_snapshot == employee.employee_name
+        assert asset.asset_applicant_jobcode_snapshot == employee.employee_jobcode
+        assert asset.asset_manager_name_snapshot == employee.employee_name
+
+        result = OutAssetService.batch_delete_outasset(
+            [outasset.recordcode], operator_jobcode=user.employee_jobcode, user=full_scope_user
+        )
+        assert result["success_count"] == 1
+
+        # 取消出库：恢复 original_*（user）→ derive-both 重派生快照为 user
+        asset.refresh_from_db()
+        assert asset.asset_applicant_recordcode == user
+        assert asset.asset_manager_recordcode == user
+        assert asset.asset_applicant_name_snapshot == user.employee_name
+        assert asset.asset_applicant_jobcode_snapshot == user.employee_jobcode
+        assert asset.asset_manager_name_snapshot == user.employee_name
+        assert asset.asset_manager_jobcode_snapshot == user.employee_jobcode
+
 
 @pytest.mark.django_db
 class TestBatchOutAssetService:

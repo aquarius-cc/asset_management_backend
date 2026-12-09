@@ -125,6 +125,12 @@ class AssetDetailSerializer(serializers.ModelSerializer):  # type: ignore[type-a
             "harddisk_sns",
             "is_active",
             "version",
+            # [批次2/M2] 人员快照列（derive-both 派生）——只读暴露供前端 fallback
+            # （嵌套员工为空时兜底显示姓名/工号）；:133 read_only_fields=fields 自动只读。
+            "asset_manager_name_snapshot",
+            "asset_manager_jobcode_snapshot",
+            "asset_applicant_name_snapshot",
+            "asset_applicant_jobcode_snapshot",
         ]
         # [OP-11] 兜底类全字段只读：本类被 retrieve 侧与自定义读 action 复用（get_serializer_class 兜底 /
         # mark_broken / mark_lost / found_and_return 响应、asset_group_children_view、recycle 嵌套），皆读面。

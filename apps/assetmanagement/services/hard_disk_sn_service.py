@@ -77,14 +77,20 @@ class HardDiskSNService:
         update_data: dict[str, Any],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
+        *,
+        user: Any,
     ) -> HardDiskSN:
         """
         更新硬盘记录
         - 若修改序列号,校验新唯一性
+        - [批次2/M8] user 必填(B12): 跨资产改挂守卫(口径对齐 batch_save)
         """
         harddisk = HardDiskSNSelector.get_by_recordcode(recordcode)
         if not harddisk:
             raise AppValidationError(detail="硬盘记录不存在", error_code="HARD_DISK_NOT_FOUND")
+
+        # [批次2/M8] 跨资产改挂守卫(B2 固定位置: get_by_recordcode 之后、SN 唯一性之前)
+        HardDiskSNService._validate_asset_rebind(harddisk, update_data, user=user)
 
         new_sn = update_data.get("harddisk_sn_code")
         if new_sn and new_sn.strip() != harddisk.harddisk_sn_code:
@@ -186,6 +192,35 @@ class HardDiskSNService:
                 error_code="ASSET_NOT_FOUND",
             )
         return asset
+
+    @staticmethod
+    def _validate_asset_rebind(harddisk: HardDiskSN, update_data: dict[str, Any], *, user: Any) -> None:
+        """[批次2/M8] 单条 PATCH 禁跨资产改挂(B2 固定五步,口径对齐 batch_save)。
+
+        1. 未提供 asset_recordcode → 放行(不改挂,同资产改其他字段零回归);
+        2. ref is None → 拒清空(禁止硬盘脱离资产,ASSET_MISMATCH);
+        3. 归一 new_rc(实例→recordcode / 字符串原样);
+        4. 同资产(new_rc==old_rc) → 放行、不校验可见性(保持现行为);
+        5. 跨资产 → _resolve_asset(new) 先行(不可见/不存在 ASSET_NOT_FOUND,B12)
+           再拒 ASSET_MISMATCH(对齐 batch_save :203-204 口径)。
+        """
+        old_rc = harddisk.asset_recordcode_id
+        if "asset_recordcode" not in update_data:
+            return  # 步骤 1: 未提供 FK = 不改挂 → 放行
+        ref = update_data["asset_recordcode"]
+        if ref is None:
+            raise AppValidationError(detail="禁止清空硬盘所属资产", error_code="ASSET_MISMATCH")  # 步骤 2
+        # [批次2/M8] recordcode 归一 str（Asset.recordcode 可空 → getattr 模式 + 空值守卫，
+        # 对齐 M5 _resolve_parent_asset_type 先例；空 recordcode 实例无法被跨资产解析，
+        # 按不可见目标语义走 ASSET_NOT_FOUND）
+        new_rc = getattr(ref, "recordcode", None) if isinstance(ref, Asset) else str(ref)
+        if not new_rc:
+            raise AppValidationError(detail="目标资产 recordcode 不存在", error_code="ASSET_NOT_FOUND")
+        if new_rc == old_rc:
+            return  # 步骤 4: 同资产 → 放行、不校验可见性
+        # 步骤 5: 跨资产 → 目标可见性先行(不可见 ASSET_NOT_FOUND)→ 拒跨资产(ASSET_MISMATCH)
+        HardDiskSNService._resolve_asset(new_rc, user=user)
+        raise AppValidationError(detail="禁止跨资产改挂硬盘", error_code="ASSET_MISMATCH")
 
     @staticmethod
     def _resolve_targets(asset: Asset, rcs: list[str]) -> dict[str, HardDiskSN]:

@@ -448,3 +448,139 @@ class TestCreateAssetIntegrityFallback:
                 user=full_scope_user,
             )
         assert exc_info.value.error_code == "ASSET_CODE_GENERATION_FAILED"
+
+
+@pytest.mark.django_db
+class TestAssetEmployeeSnapshots:
+    """[批次2/M2] 人员快照列 derive-both 派生（SET_NULL 删除员工的责任人追溯兜底）。
+
+    锁定决策：快照在 Asset.save() 单点派生（derive-both：命中任一人员 FK 即派生保管人+
+    申请人两组共 4 列）；快照列不入 ASSET_VERSIONED_FIELDS；version 单次追加。
+    """
+
+    def _make_employee(self, jobcode: str, name: str, department) -> Employee:
+        return Employee.objects.create(
+            employee_jobcode=jobcode,
+            employee_name=name,
+            employee_department=department,
+            employee_phone=f"137{abs(hash(jobcode)) % 10**8:08d}",
+        )
+
+    def test_update_name_and_manager_derives_four_snapshots(self, asset, admin_auth_user, department):
+        """同时改资产名+保管人 → 4 列落库、姓名/工号与当前 FK 一致、version 恰好 +1"""
+        manager = self._make_employee("SN-MGR", "保管人甲", department)
+        applicant = self._make_employee("SN-APL", "申请人乙", department)
+        asset.asset_applicant_recordcode = applicant
+        asset.save()  # 全量写 → 派生申请人侧快照
+        before_version = asset.version
+
+        AssetService.update_asset(
+            asset.asset_code,
+            {"asset_name": "改名资产", "asset_manager_recordcode": manager, "version": before_version},
+            user=admin_auth_user,
+        )
+        asset.refresh_from_db()
+
+        # 保管人侧快照 = 当前 FK
+        assert asset.asset_manager_name_snapshot == "保管人甲"
+        assert asset.asset_manager_jobcode_snapshot == "SN-MGR"
+        # 申请人侧快照（derive-both：未显式改也随当前 FK 派生）
+        assert asset.asset_applicant_name_snapshot == "申请人乙"
+        assert asset.asset_applicant_jobcode_snapshot == "SN-APL"
+        # version 恰好 +1（快照列不额外 bump）
+        assert asset.version == before_version + 1
+
+    def test_update_manager_only_applicant_snapshot_not_renamed(self, asset, admin_auth_user, department):
+        """只改保管人：申请人侧员工不重命名 → 申请人快照值不变（仍为当前 FK 的姓名/工号）"""
+        manager = self._make_employee("SN2-MGR", "保管人丙", department)
+        applicant = self._make_employee("SN2-APL", "申请人丁", department)
+        asset.asset_applicant_recordcode = applicant
+        asset.save()
+        applicant_snapshot_before = asset.asset_applicant_name_snapshot
+
+        AssetService.update_asset(
+            asset.asset_code,
+            {"asset_manager_recordcode": manager, "version": asset.version},
+            user=admin_auth_user,
+        )
+        asset.refresh_from_db()
+
+        assert asset.asset_manager_name_snapshot == "保管人丙"
+        # 申请人侧员工未改名 → 快照不变
+        assert asset.asset_applicant_name_snapshot == applicant_snapshot_before
+        assert asset.asset_applicant_name_snapshot == "申请人丁"
+
+    def test_derive_both_refreshes_untouched_side_on_rename(self, asset, admin_auth_user, department):
+        """derive-both 显式锁定：申请人员工改名后再改保管人 → 申请人快照刷新为最新姓名"""
+        manager = self._make_employee("SN3-MGR", "保管人戊", department)
+        applicant = self._make_employee("SN3-APL", "申请人旧名", department)
+        asset.asset_applicant_recordcode = applicant
+        asset.save()
+
+        # 申请人改名（员工侧，不触资产）
+        applicant.employee_name = "申请人新名"
+        applicant.save()
+
+        AssetService.update_asset(
+            asset.asset_code,
+            {"asset_manager_recordcode": manager, "version": asset.version},
+            user=admin_auth_user,
+        )
+        asset.refresh_from_db()
+
+        # derive-both：改保管人触发两组派生 → 申请人侧刷新为最新姓名
+        assert asset.asset_applicant_name_snapshot == "申请人新名"
+        assert asset.asset_applicant_jobcode_snapshot == "SN3-APL"
+        assert asset.asset_manager_name_snapshot == "保管人戊"
+
+    def test_null_fk_snapshots_are_empty_string(self, asset, admin_auth_user, department):
+        """FK=None → 4 列均为 ""（非 None）——快照空值写空串口径"""
+        asset.asset_manager_recordcode = None
+        asset.asset_applicant_recordcode = None
+        asset.save()  # 全量写 → 派生（FK 空 → 空串）
+        asset.refresh_from_db()
+
+        assert asset.asset_manager_name_snapshot == ""
+        assert asset.asset_manager_jobcode_snapshot == ""
+        assert asset.asset_applicant_name_snapshot == ""
+        assert asset.asset_applicant_jobcode_snapshot == ""
+
+    def test_update_without_person_fk_does_not_derive(self, asset, admin_auth_user, department):
+        """纯业务字段改（未命中人员 FK、非全量写）→ 快照列不派生、不追加 update_fields"""
+        manager = self._make_employee("SN5-MGR", "保管人己", department)
+        asset.asset_manager_recordcode = manager
+        asset.save()  # 派生保管人侧快照
+        asset.refresh_from_db()
+        snapshot_before = asset.asset_manager_name_snapshot
+
+        # 只改 asset_name（命中版本集但非人员 FK）→ 快照不重派生（值保持）
+        AssetService.update_asset(
+            asset.asset_code,
+            {"asset_name": "仅改名", "version": asset.version},
+            user=admin_auth_user,
+        )
+        asset.refresh_from_db()
+        assert asset.asset_manager_name_snapshot == snapshot_before
+
+    def test_change_outasset_employee_derives_snapshots(self, asset, user, admin_auth_user, department):
+        """change_outasset_employee 人员 FK 写路径 → 4 列快照派生（save update_fields
+        命中 asset_applicant/manager_recordcode → derive-both；对齐 :478 既有写字段集）"""
+        manager = self._make_employee("SN6-MGR", "保管人庚", department)
+        applicant = self._make_employee("SN6-APL", "申请人辛", department)
+
+        AssetService.change_outasset_employee(
+            asset_code=asset.asset_code,
+            applicant_jobcode=applicant.employee_jobcode,
+            manager_jobcode=manager.employee_jobcode,
+            user=admin_auth_user,
+        )
+        asset.refresh_from_db()
+
+        # 申请人侧快照 = change_outasset_employee 写入的 FK
+        assert asset.asset_applicant_name_snapshot == "申请人辛"
+        assert asset.asset_applicant_jobcode_snapshot == "SN6-APL"
+        # 保管人侧快照（derive-both：两 FK 同次 save 命中 → 两组共 4 列派生）
+        assert asset.asset_manager_name_snapshot == "保管人庚"
+        assert asset.asset_manager_jobcode_snapshot == "SN6-MGR"
+        # 归属变更命中版本集 → version 自增（:477 既有语义保持）
+        assert asset.version == 2  # 初始 1 → change_outasset_employee +1

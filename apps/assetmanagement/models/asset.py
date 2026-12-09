@@ -218,6 +218,43 @@ class Asset(BaseModel):
         blank=True,
         help_text="资产保管人的工号(通过 recordcode 关联)",
     )
+    # [批次2/M2] 人员快照列（derive-both：保管人/申请人 × 姓名/工号共 4 列）——
+    # SET_NULL 删除员工会静默清空 FK、责任人追溯丢失；快照在 Asset.save() 单点派生
+    # （命中任一人员 FK 即派生两组共 4 列），保留删除时刻的姓名/工号快照。
+    # editable=False（写入只经 save 派生，不入序列化器写字段面）；null=True 兼容存量行
+    # （迁移 0026 backfill 前为 NULL）；刻意不入 ASSET_VERSIONED_FIELDS（快照非业务写字段）。
+    asset_manager_name_snapshot = models.CharField(
+        max_length=100,
+        verbose_name="资产保管人姓名快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="保管人姓名快照(删除员工后仍可追溯,save 派生)",
+    )
+    asset_manager_jobcode_snapshot = models.CharField(
+        max_length=20,
+        verbose_name="资产保管人工号快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="保管人工号快照(删除员工后仍可追溯,save 派生)",
+    )
+    asset_applicant_name_snapshot = models.CharField(
+        max_length=100,
+        verbose_name="资产申请人姓名快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="申请人姓名快照(删除员工后仍可追溯,save 派生)",
+    )
+    asset_applicant_jobcode_snapshot = models.CharField(
+        max_length=20,
+        verbose_name="资产申请人工号快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="申请人工号快照(删除员工后仍可追溯,save 派生)",
+    )
     asset_using_location = models.CharField(
         max_length=100, verbose_name="资产使用地点", blank=True, null=True, help_text="资产使用的地点"
     )
@@ -306,16 +343,46 @@ class Asset(BaseModel):
         - 分支4 其余显式 update_fields(纯状态流转/软删/仅 updated_at): 不自增。
 
         调用方约定: update_fields 以关键字参数传入(全仓既有调用点均如此)。
+
+        [批次2/M2] derive-both 快照派生:新建/全量写,或本次命中任一人员 FK → 派生保管人+
+        申请人两组共 4 列快照(姓名/工号)。原 update_fields 只读用于 version 判定;快照列与
+        version 合并进最终一次写回的 update_fields(version 只追加一次)。快照空值写 ""(非 None)。
         """
-        update_fields = kwargs.get("update_fields")
+        update_fields = kwargs.get("update_fields")  # 先保存原始写字段集(只读用于判定)
+        synced: list[str] = []
+        bump_version = False
+
+        # 1) 快照派生:新建/全量写,或本次命中任一人员 FK → 派生两组共 4 列
+        if update_fields is None or any(
+            fk in update_fields for fk in ("asset_manager_recordcode", "asset_applicant_recordcode")
+        ):
+            for fk, prefix in (
+                ("asset_manager_recordcode", "asset_manager"),
+                ("asset_applicant_recordcode", "asset_applicant"),
+            ):
+                emp = getattr(self, fk)
+                setattr(self, f"{prefix}_name_snapshot", getattr(emp, "employee_name", "") or "")
+                setattr(self, f"{prefix}_jobcode_snapshot", getattr(emp, "employee_jobcode", "") or "")
+                if update_fields is not None:
+                    synced.extend((f"{prefix}_name_snapshot", f"{prefix}_jobcode_snapshot"))
+
+        # 2) version 判定:仍用原始 update_fields(四分支等价)
         if not self._state.adding:
             if update_fields is None:
-                # 分支2: 全量 save,业务数据面整体落库 → 自增
-                self.version += 1
+                bump_version = True
             elif ASSET_VERSIONED_FIELDS.intersection(update_fields):
-                # 分支3: 命中版本化字段集 → 自增,并确保 version 随写字段集落库
-                self.version += 1
-                if "version" not in update_fields:
-                    kwargs["update_fields"] = [*update_fields, "version"]
-            # 分支1/分支4: 新建或纯状态/软删写 → 不自增
+                bump_version = True
+
+        # 3) 一次性合并写回(version 只追加一次 + 4 快照列)
+        if update_fields is not None and (synced or bump_version):
+            merged = list(update_fields)
+            if bump_version and "version" not in merged:
+                merged.append("version")
+            for field in synced:
+                if field not in merged:
+                    merged.append(field)
+            kwargs["update_fields"] = merged
+
+        if bump_version:
+            self.version += 1
         super().save(*args, **kwargs)

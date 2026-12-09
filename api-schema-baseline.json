@@ -16391,10 +16391,40 @@
                         "readOnly": true,
                         "title": "版本号",
                         "description": "乐观锁版本号"
+                    },
+                    "asset_manager_name_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产保管人姓名快照",
+                        "description": "保管人姓名快照(删除员工后仍可追溯,save 派生)"
+                    },
+                    "asset_manager_jobcode_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产保管人工号快照",
+                        "description": "保管人工号快照(删除员工后仍可追溯,save 派生)"
+                    },
+                    "asset_applicant_name_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产申请人姓名快照",
+                        "description": "申请人姓名快照(删除员工后仍可追溯,save 派生)"
+                    },
+                    "asset_applicant_jobcode_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产申请人工号快照",
+                        "description": "申请人工号快照(删除员工后仍可追溯,save 派生)"
                     }
                 },
                 "required": [
                     "asset_applicant",
+                    "asset_applicant_jobcode_snapshot",
+                    "asset_applicant_name_snapshot",
                     "asset_brand",
                     "asset_code",
                     "asset_contract",
@@ -16403,6 +16433,8 @@
                     "asset_entry_date",
                     "asset_entry_person",
                     "asset_manager",
+                    "asset_manager_jobcode_snapshot",
+                    "asset_manager_name_snapshot",
                     "asset_name",
                     "asset_purchase_date",
                     "asset_purchase_number",

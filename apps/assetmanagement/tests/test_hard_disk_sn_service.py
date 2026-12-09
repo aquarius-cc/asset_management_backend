@@ -6,7 +6,9 @@ import pytest
 
 from apps.assetmanagement.models import Asset, HardDiskSN
 from apps.assetmanagement.services.hard_disk_sn_service import HardDiskSNService
+from apps.authusermanagement.models import AuthUser
 from core.exceptions import AppValidationError
+from core.tests import TEST_PASSWORD
 
 
 @pytest.fixture
@@ -47,37 +49,107 @@ class TestHardDiskSNCreate:
 
 @pytest.mark.django_db
 class TestHardDiskSNUpdate:
-    def test_update_success(self, disk_data):
+    def test_update_success(self, disk_data, admin_auth_user):
         hd = HardDiskSNService.create(disk_data)
         result = HardDiskSNService.update(
             hd.recordcode,
             {"harddisk_type": "NVMe"},
+            user=admin_auth_user,
         )
         assert result.harddisk_type == "NVMe"
 
-    def test_update_nonexistent_raises(self):
+    def test_update_nonexistent_raises(self, admin_auth_user):
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.update("NONEXIST", {"harddisk_type": "SSD"})
+            HardDiskSNService.update("NONEXIST", {"harddisk_type": "SSD"}, user=admin_auth_user)
         assert exc_info.value.error_code == "HARD_DISK_NOT_FOUND"
 
-    def test_update_sn_duplicate_raises(self, disk_data):
+    def test_update_sn_duplicate_raises(self, disk_data, admin_auth_user):
         _ = HardDiskSNService.create(disk_data)
         disk_data2 = disk_data.copy()
         disk_data2["harddisk_sn_code"] = "SN002"
         hd2 = HardDiskSNService.create(disk_data2)
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.update(hd2.recordcode, {"harddisk_sn_code": "SN001"})
+            HardDiskSNService.update(hd2.recordcode, {"harddisk_sn_code": "SN001"}, user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"
 
-    def test_update_same_sn_no_error(self, disk_data):
+    def test_update_same_sn_no_error(self, disk_data, admin_auth_user):
         hd = HardDiskSNService.create(disk_data)
-        result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "SN001"})
+        result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "SN001"}, user=admin_auth_user)
         assert result.harddisk_sn_code == "SN001"
 
-    def test_update_sn_strips_whitespace(self, disk_data):
+    def test_update_sn_strips_whitespace(self, disk_data, admin_auth_user):
         hd = HardDiskSNService.create(disk_data)
-        result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "  SN_TRIM  "})
+        result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "  SN_TRIM  "}, user=admin_auth_user)
         assert result.harddisk_sn_code == "SN_TRIM"
+
+
+@pytest.mark.django_db
+class TestHardDiskSNUpdateRebind:
+    """[批次2/M8] 单条 PATCH 禁跨资产改挂（口径对齐 batch_save，B12 写入侧缺口收口）。
+
+    旧行为：update 不校验新挂载资产，可跨部门改挂；与 batch_save 禁止跨资产改挂矛盾。
+    B2 固定五步：未提供 FK→放行 / ref None→拒清空 / 同资产→放行零校验 /
+    跨资产→_resolve_asset(new)(不可见 ASSET_NOT_FOUND)+拒(ASSET_MISMATCH)。
+    """
+
+    def test_update_cross_asset_raises_asset_mismatch(self, asset, storage, asset_type, admin_auth_user):
+        """跨资产改挂被拒 ASSET_MISMATCH（对齐 batch_save :203-204 口径）"""
+        hd = HardDiskSNService.create(
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-1", "harddisk_type": "SSD"}
+        )
+        other = Asset.objects.create(
+            asset_code="SN-RB-OTHER",
+            asset_name="他资产",
+            asset_purchase_price=1000.00,
+            asset_purchase_date="2024-01-01",
+            asset_entry_date="2024-01-15",
+            asset_storage_recordcode=storage,
+            asset_type_recordcode=asset_type,
+            asset_current_status="in_store",
+        )
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService.update(hd.recordcode, {"asset_recordcode": other}, user=admin_auth_user)
+        assert exc_info.value.error_code == "ASSET_MISMATCH"
+        # 守卫拦截后硬盘归属未变
+        hd.refresh_from_db()
+        assert hd.asset_recordcode_id == asset.recordcode
+
+    def test_update_clear_asset_raises_asset_mismatch(self, disk_data, admin_auth_user):
+        """清空资产引用被拒 ASSET_MISMATCH（禁止硬盘脱离资产）"""
+        hd = HardDiskSNService.create(disk_data)
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService.update(hd.recordcode, {"asset_recordcode": None}, user=admin_auth_user)
+        assert exc_info.value.error_code == "ASSET_MISMATCH"
+
+    def test_update_same_asset_allowed_without_visibility_check(self, disk_data, admin_auth_user):
+        """同资产改其他字段（不提供 asset_recordcode）→ 放行、零可见性校验（B2 第 1/4 步）"""
+        hd = HardDiskSNService.create(disk_data)
+        result = HardDiskSNService.update(hd.recordcode, {"harddisk_type": "NVMe"}, user=admin_auth_user)
+        assert result.harddisk_type == "NVMe"
+        assert result.asset_recordcode_id == hd.asset_recordcode_id
+
+    def test_update_invisible_target_raises_asset_not_found(self, asset, storage, asset_type):
+        """跨资产改挂到不可见目标 → ASSET_NOT_FOUND（_resolve_asset(new) 先行，B12 行级隔离）"""
+        # 构造他部门 AuthUser（对 asset 所在部门资产不可见；get_asset_by_recordcode 按 user 部门判可见性）
+        invisible_user = AuthUser.objects.create_user(
+            auth_username="rb-inv-user", password=TEST_PASSWORD, auth_phone="13899990002"
+        )
+        hd = HardDiskSNService.create(
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-INV", "harddisk_type": "SSD"}
+        )
+        other = Asset.objects.create(
+            asset_code="SN-RB-INV-OTHER",
+            asset_name="他部门资产",
+            asset_purchase_price=1000.00,
+            asset_purchase_date="2024-01-01",
+            asset_entry_date="2024-01-15",
+            asset_storage_recordcode=storage,
+            asset_type_recordcode=asset_type,
+            asset_current_status="in_store",
+        )
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService.update(hd.recordcode, {"asset_recordcode": other}, user=invisible_user)
+        assert exc_info.value.error_code == "ASSET_NOT_FOUND"
 
 
 @pytest.mark.django_db

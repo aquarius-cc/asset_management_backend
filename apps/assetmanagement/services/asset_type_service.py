@@ -22,7 +22,13 @@ from core.exceptions import AppValidationError, match_integrity_error_rules
 
 
 def _resolve_parent_asset_type(asset_type_data: dict[str, Any]) -> AssetType | None:
-    """解析父类型: 支持 parent_type_code(业务编码)或 parent(recordcode)"""
+    """解析父类型: 支持 parent_type_code(业务编码)、parent(recordcode 字符串)或 parent(实例)
+
+    [批次2/M5] DRF to_field 外键 → SlugRelatedField，validated_data["parent"] 是 AssetType
+    实例（非 recordcode 字符串）；旧实现 filter(recordcode=实例) 字符串化后匹配不到 →
+    创建子级必然失败（PARENT_ASSET_TYPE_NOT_FOUND）。实例分支：活跃实例直接采用、
+    软删实例拒为父；recordcode 字符串分支保持既有语义（批量创建走 parent_type_code）。
+    """
     parent = None
     parent_type_code = asset_type_data.pop("parent_type_code", None)
     parent_rc = asset_type_data.pop("parent", None)
@@ -33,8 +39,13 @@ def _resolve_parent_asset_type(asset_type_data: dict[str, Any]) -> AssetType | N
             raise AppValidationError(
                 detail=f"父级类型 {parent_type_code} 不存在", error_code="PARENT_ASSET_TYPE_NOT_FOUND"
             )
-    elif parent_rc:
-        parent = AssetType.objects.filter(recordcode=parent_rc).first()
+    elif parent_rc is not None:
+        if isinstance(parent_rc, AssetType):
+            # [批次2/M5] SlugRelatedField 回传实例：软删实例拒为父（is_deleted 守卫）
+            parent = None if getattr(parent_rc, "is_deleted", False) else parent_rc
+        else:
+            parent_rc_value = getattr(parent_rc, "recordcode", parent_rc)
+            parent = AssetType.objects.filter(recordcode=parent_rc_value).first()
         if not parent:
             raise AppValidationError(detail="父级类型不存在", error_code="PARENT_ASSET_TYPE_NOT_FOUND")
     return parent

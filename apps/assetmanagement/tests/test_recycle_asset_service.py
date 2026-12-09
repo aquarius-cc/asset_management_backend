@@ -65,6 +65,11 @@ class TestCreateRecycleAsset:
         assert asset.asset_applicant_recordcode is None
         assert asset.asset_manager_recordcode is None
         assert asset.asset_using_location is None
+        # [批次2/M2] 回收清空人员 FK → derive-both 重派生快照为 ""（FK=None→空串口径）
+        assert asset.asset_applicant_name_snapshot == ""
+        assert asset.asset_applicant_jobcode_snapshot == ""
+        assert asset.asset_manager_name_snapshot == ""
+        assert asset.asset_manager_jobcode_snapshot == ""
 
     def test_create_without_outasset_raises(self, storage, user):
         with pytest.raises(AppValidationError) as exc_info:

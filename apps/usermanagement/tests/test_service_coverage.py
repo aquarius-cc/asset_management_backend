@@ -363,3 +363,108 @@ class TestEmployeeStatusAndBatch:
 
         assert result["fail_count"] == 1
         assert result["fail_items"][0]["error_code"] == "INTERNAL_ERROR"
+
+
+@pytest.mark.django_db
+class TestDeleteEmployeeService:
+    """[批次2/M2] 单员工删除对齐批量守卫——delete_employee 单源含关联资产拦截。
+
+    旧行为：view destroy 直走 perform_destroy 软删、无 HAS_RELATED_ASSETS 守卫（批量有）；
+    资产 asset_manager_recordcode/asset_applicant_recordcode 被 SET_NULL 静默清空、责任人
+    追溯丢失。本批单删下沉 Service 单源 + 守卫拦截（v2.5 §4.1，锁定决策 M2-B 保留快照、
+    不改 on_delete，由守卫拦截 + 快照留痕双保险）。
+    """
+
+    def test_single_delete_blocked_as_applicant(self, department):
+        employee = Employee.objects.create(
+            employee_jobcode="SD001",
+            employee_name="单删申请人",
+            employee_department=department,
+            employee_phone="13720001001",
+        )
+        storage = Storage.objects.create(
+            storage_code="SD-S001",
+            storage_name="单删仓库",
+            storage_address="测试地址",
+            storage_location="测试位置",
+            storage_capacity=100,
+        )
+        asset_type = AssetType.objects.create(type_code="SD-AT01", type_name="单删类型")
+        Asset.objects.create(
+            asset_code="SD-A001",
+            asset_name="单删关联资产",
+            asset_purchase_price=1000,
+            asset_purchase_date=date(2024, 1, 1),
+            asset_entry_date=date(2024, 1, 15),
+            asset_type_recordcode=asset_type,
+            asset_storage_recordcode=storage,
+            asset_applicant_recordcode=employee,
+        )
+
+        with pytest.raises(AppValidationError) as exc_info:
+            EmployeeService.delete_employee("SD001")
+
+        assert exc_info.value.error_code == "HAS_RELATED_ASSETS"
+        # 守卫拦截后员工未被软删
+        assert Employee.objects.get(employee_jobcode="SD001").is_deleted is False
+
+    def test_single_delete_blocked_as_manager(self, department):
+        employee = Employee.objects.create(
+            employee_jobcode="SD002",
+            employee_name="单删保管人",
+            employee_department=department,
+            employee_phone="13720001002",
+        )
+        storage = Storage.objects.create(
+            storage_code="SD-S002",
+            storage_name="单删仓库二",
+            storage_address="测试地址",
+            storage_location="测试位置",
+            storage_capacity=100,
+        )
+        asset_type = AssetType.objects.create(type_code="SD-AT02", type_name="单删类型二")
+        Asset.objects.create(
+            asset_code="SD-A002",
+            asset_name="单删保管资产",
+            asset_purchase_price=1000,
+            asset_purchase_date=date(2024, 1, 1),
+            asset_entry_date=date(2024, 1, 15),
+            asset_type_recordcode=asset_type,
+            asset_storage_recordcode=storage,
+            asset_manager_recordcode=employee,
+        )
+
+        with pytest.raises(AppValidationError) as exc_info:
+            EmployeeService.delete_employee("SD002")
+
+        assert exc_info.value.error_code == "HAS_RELATED_ASSETS"
+        assert Employee.objects.get(employee_jobcode="SD002").is_deleted is False
+
+    def test_single_delete_success_without_assets(self, department):
+        Employee.objects.create(
+            employee_jobcode="SD003",
+            employee_name="单删无资产",
+            employee_department=department,
+            employee_phone="13720001003",
+        )
+
+        # 审计写入经 transaction.on_commit 延迟（M-13）——套 captureOnCommitCallbacks
+        # 强制立即执行（对齐 test_asset_type_service/test_contract_view_api 既有审计测试模式）
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            EmployeeService.delete_employee("SD003", operator_jobcode="OP001", operator_name="操作人")
+
+        employee = Employee.all_objects.get(employee_jobcode="SD003")
+        assert employee.is_deleted is True
+        # 审计留痕（log_delete 写 record_code=工号 / app_label=employee / operation_type=delete）
+        audit = (
+            AuditLog.objects.filter(record_code="SD003", app_label="employee", operation_type="delete")
+            .order_by("-id")
+            .first()
+        )
+        assert audit is not None
+        assert audit.operator_jobcode == "OP001"
+
+    def test_single_delete_not_found_raises(self):
+        with pytest.raises(AppValidationError) as exc_info:
+            EmployeeService.delete_employee("NO_SUCH_EMP_SD")
+        assert exc_info.value.error_code == "NOT_FOUND"

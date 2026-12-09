@@ -335,6 +335,46 @@ class EmployeeService:
         return BatchOperationMixin.batch_execute(employee_data_list, _create_item)
 
     @staticmethod
+    def _ensure_no_related_assets(recordcodes: list[str], related: set[str] | None = None) -> None:
+        """员工作为申请人/保管人被资产引用时禁止删除（DR-1；批量可注入预计算结果）。
+
+        [批次2/M2] 单删对齐批量守卫——旧单删（view destroy 直走 perform_destroy）无此拦截，
+        资产 asset_manager/applicant_recordcode 被 SET_NULL 静默清空、责任人追溯丢失。
+        批量路径注入一次查询的 related 集合避免二次查（batch_delete_employee 闭包）；
+        单删路径 related=None 自查询。
+        """
+        from apps.assetmanagement.selectors import AssetSelector
+
+        codes = [rc for rc in recordcodes if rc]
+        if not codes:
+            return
+        if related is None:
+            related = AssetSelector.referenced_employee_recordcodes(codes)
+        if set(codes) & related:
+            raise AppValidationError(detail="员工存在关联资产记录,不允许删除", error_code="HAS_RELATED_ASSETS")
+
+    @staticmethod
+    @transaction.atomic
+    def delete_employee(
+        employee_jobcode: str,
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> None:
+        """单员工软删除（[批次2/M2] 单源：守卫下沉 + 审计，对齐批量 batch_delete_employee）。
+
+        前置校验：员工存在（未软删）→ 无关联资产（HAS_RELATED_ASSETS 拦截）→ 软删 → 审计。
+        """
+        employee = EmployeeSelector.get_employee_by_jobcode(employee_jobcode)
+        if not employee or employee.is_deleted:
+            raise AppValidationError(detail=f"员工 {employee_jobcode} 不存在或已删除", error_code="NOT_FOUND")
+        EmployeeService._ensure_no_related_assets([employee.recordcode] if employee.recordcode else [])
+        employee.delete()
+        EmployeeAuditAdapter.log_delete(
+            employee.employee_jobcode, employee.employee_name, operator_jobcode, operator_name
+        )
+
+    @staticmethod
     def batch_delete_employee(employee_jobcodes: list[str]) -> dict[str, Any]:
         """
         批量删除员工(软删除,逐条独立执行)
@@ -364,9 +404,10 @@ class EmployeeService:
             employee = existing_employees.get(jobcode)
             if not employee or employee.is_deleted:
                 raise AppValidationError(detail=f"员工 {jobcode} 不存在或已删除", error_code="NOT_FOUND")
-            # 检查关联资产(通过 recordcode 匹配)
-            if employee.recordcode in employees_with_assets:
-                raise AppValidationError(detail="员工存在关联资产记录,不允许删除", error_code="HAS_RELATED_ASSETS")
+            # [批次2/M2] 守卫收敛 _ensure_no_related_assets（注入预计算 related 避免二次查）
+            EmployeeService._ensure_no_related_assets(
+                [employee.recordcode] if employee.recordcode else [], related=employees_with_assets
+            )
             with transaction.atomic():
                 employee.delete()
             EmployeeAuditAdapter.log_delete(employee.employee_jobcode, employee.employee_name)

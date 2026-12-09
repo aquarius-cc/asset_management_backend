@@ -41,6 +41,58 @@ ASSET_VERSIONED_FIELDS = frozenset(
 )
 
 
+def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) -> list[str]:
+    """[批次2/M2] derive-both 快照派生（Asset.save 的 C901 拆分 helper，语义不变）。
+
+
+
+    新建/全量写（update_fields is None），或本次命中任一人员 FK → 派生保管人+申请人
+
+    两组共 4 列快照（姓名/工号）。返回需并入写回的快照列名（全量写时无 update_fields
+
+    可并 → 返回空列表，快照列随全量 save 自然落库）。快照空值写 ""（非 None）。
+
+    """
+
+    if not (
+        update_fields is None
+        or any(fk in update_fields for fk in ("asset_manager_recordcode", "asset_applicant_recordcode"))
+    ):
+        return []
+
+    synced: list[str] = []
+
+    for fk, prefix in (
+        ("asset_manager_recordcode", "asset_manager"),
+        ("asset_applicant_recordcode", "asset_applicant"),
+    ):
+        emp = getattr(asset, fk)
+
+        setattr(asset, f"{prefix}_name_snapshot", getattr(emp, "employee_name", "") or "")
+
+        setattr(asset, f"{prefix}_jobcode_snapshot", getattr(emp, "employee_jobcode", "") or "")
+
+        if update_fields is not None:
+            synced.extend((f"{prefix}_name_snapshot", f"{prefix}_jobcode_snapshot"))
+
+    return synced
+
+
+def _merge_writeback_fields(update_fields: list[str], synced: list[str], bump_version: bool) -> list[str]:
+    """[批次2/M2] update_fields 一次性合并写回（version 只追加一次 + 4 快照列，去重）。"""
+
+    merged = list(update_fields)
+
+    if bump_version and "version" not in merged:
+        merged.append("version")
+
+    for field in synced:
+        if field not in merged:
+            merged.append(field)
+
+    return merged
+
+
 class AssetQuerySet(models.QuerySet["Asset"]):
     """
     Asset 查询集优化
@@ -349,39 +401,22 @@ class Asset(BaseModel):
         version 合并进最终一次写回的 update_fields(version 只追加一次)。快照空值写 ""(非 None)。
         """
         update_fields = kwargs.get("update_fields")  # 先保存原始写字段集(只读用于判定)
-        synced: list[str] = []
-        bump_version = False
 
-        # 1) 快照派生:新建/全量写,或本次命中任一人员 FK → 派生两组共 4 列
-        if update_fields is None or any(
-            fk in update_fields for fk in ("asset_manager_recordcode", "asset_applicant_recordcode")
-        ):
-            for fk, prefix in (
-                ("asset_manager_recordcode", "asset_manager"),
-                ("asset_applicant_recordcode", "asset_applicant"),
-            ):
-                emp = getattr(self, fk)
-                setattr(self, f"{prefix}_name_snapshot", getattr(emp, "employee_name", "") or "")
-                setattr(self, f"{prefix}_jobcode_snapshot", getattr(emp, "employee_jobcode", "") or "")
-                if update_fields is not None:
-                    synced.extend((f"{prefix}_name_snapshot", f"{prefix}_jobcode_snapshot"))
+        # 1) [批次2/M2] derive-both 快照派生(拆分 helper 降 C901 复杂度,语义不变):
+        # 新建/全量写,或命中任一人员 FK → 派生保管人+申请人两组共 4 列
+        synced = _derive_employee_snapshots(self, update_fields)
 
         # 2) version 判定:仍用原始 update_fields(四分支等价)
+        bump_version = False
         if not self._state.adding:
             if update_fields is None:
                 bump_version = True
             elif ASSET_VERSIONED_FIELDS.intersection(update_fields):
                 bump_version = True
 
-        # 3) 一次性合并写回(version 只追加一次 + 4 快照列)
+        # 3) 一次性合并写回(拆分 helper:version 只追加一次 + 4 快照列,去重)
         if update_fields is not None and (synced or bump_version):
-            merged = list(update_fields)
-            if bump_version and "version" not in merged:
-                merged.append("version")
-            for field in synced:
-                if field not in merged:
-                    merged.append(field)
-            kwargs["update_fields"] = merged
+            kwargs["update_fields"] = _merge_writeback_fields(update_fields, synced, bump_version)
 
         if bump_version:
             self.version += 1

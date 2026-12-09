@@ -214,6 +214,19 @@ class TestUnregisteredAssetService:
 
         assert "不允许修改字段" in str(exc_info.value.detail)
 
+    @pytest.mark.parametrize("field", ["related_asset", "discovery_date"])
+    def test_update_disallowed_create_time_fields_fail(self, unregistered_asset_s1, employee, field):
+        """【第4批·步骤6/DR-1】创建期字段 related_asset/discovery_date 不可更新
+        (白名单收敛回归锚:constants 原 12 字段含此三项系误标创建字段表,收敛为 9 字段
+        权威后与 UpdateSerializer/services 单源一致;scenario_type 由 :204 既有锚定)。"""
+        with pytest.raises(AppValidationError) as exc_info:
+            UnregisteredAssetService.update(
+                unregistered_code=unregistered_asset_s1.unregistered_code,
+                update_data={field: "x"},
+                operator_jobcode=employee.employee_jobcode,
+            )
+        assert "不允许修改字段" in str(exc_info.value.detail)
+
     def test_approve_s1_create_and_recycle(self, unregistered_asset_s1, admin_employee, storage):
         """
         测试 S1 场景审批通过并回收

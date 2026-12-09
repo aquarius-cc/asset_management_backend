@@ -6,6 +6,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.usermanagement.constants import DEPARTMENT_UPDATE_ALLOWED_FIELDS
 from apps.usermanagement.models import Department
 from core.batch_mixins import BaseBatchDeleteSerializer
 from core.constants import MAX_BATCH_SIZE as DEFAULT_MAX_BATCH_SIZE
@@ -66,6 +67,24 @@ class DepartmentCreateSerializer(DepartmentSerializer):
 
     class Meta(DepartmentSerializer.Meta):
         pass
+
+
+class DepartmentUpdateSerializer(DepartmentSerializer):
+    """部门更新序列化器（M1 下沉 Service 配套）
+
+    【M1】更新仅允许白名单字段（department_name/department_information/sort_order），
+    parent/path/level/department_code/recordcode 等层级与标识字段一律只读——
+    改父必须走 move_department（环检测/层级/物化路径/审计统一在服务层）。
+    只读集合由白名单补集推导，与 Service 写入集合共用同一常量（DR-1）。
+    继承基类以携带 parent_department_code/parent_name 等 declared 字段——
+    DRF 对 Meta.fields 中无法解析为模型字段的名称抛 ImproperlyConfigured
+    （build_unknown_field），故 fields 直接引用基类列表而非重新声明。
+    """
+
+    class Meta(DepartmentSerializer.Meta):
+        read_only_fields = tuple(
+            f for f in DepartmentSerializer.Meta.fields if f not in DEPARTMENT_UPDATE_ALLOWED_FIELDS
+        )
 
 
 class DepartmentMoveSerializer(serializers.Serializer):  # type: ignore[type-arg]

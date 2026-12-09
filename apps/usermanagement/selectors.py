@@ -387,6 +387,22 @@ class DepartmentSelector:
         return Department.objects.select_for_update().filter(department_code=code).first()
 
     @staticmethod
+    def lock_row_for_update(code: str) -> Department | None:
+        """更新专用(M1): 行锁内读取未删除部门, 已软删/不存在返回 None。
+
+        锁形态照 lock_row_for_delete(M-27 部门域先例裸 select_for_update):
+        防并发丢更新, 无独立锁超时映射(同 M-27 口径)。SoftDeleteManager 自动排除软删行。
+        须在调用方 @transaction.atomic 内使用。
+
+        Args:
+            code: 部门编码
+
+        Returns:
+            锁内部门实例或 None
+        """
+        return Department.objects.select_for_update().filter(department_code=code).first()
+
+    @staticmethod
     def has_child_departments(department: Department) -> bool:
         """是否存在未删除的直接子部门(SoftDeleteManager 自动排除已软删行)。
 

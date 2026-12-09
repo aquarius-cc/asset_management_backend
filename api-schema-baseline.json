@@ -221,17 +221,17 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/AssetTypeRequest"
+                                "$ref": "#/components/schemas/AssetTypeUpdateRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/AssetTypeRequest"
+                                "$ref": "#/components/schemas/AssetTypeUpdateRequest"
                             }
                         },
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/AssetTypeRequest"
+                                "$ref": "#/components/schemas/AssetTypeUpdateRequest"
                             }
                         }
                     }
@@ -257,7 +257,7 @@
                                             "example": "查询成功"
                                         },
                                         "data": {
-                                            "$ref": "#/components/schemas/AssetType"
+                                            "$ref": "#/components/schemas/AssetTypeUpdate"
                                         }
                                     },
                                     "x-envelope": true
@@ -290,17 +290,17 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedAssetTypeRequest"
+                                "$ref": "#/components/schemas/PatchedAssetTypeUpdateRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedAssetTypeRequest"
+                                "$ref": "#/components/schemas/PatchedAssetTypeUpdateRequest"
                             }
                         },
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedAssetTypeRequest"
+                                "$ref": "#/components/schemas/PatchedAssetTypeUpdateRequest"
                             }
                         }
                     }
@@ -326,7 +326,7 @@
                                             "example": "查询成功"
                                         },
                                         "data": {
-                                            "$ref": "#/components/schemas/AssetType"
+                                            "$ref": "#/components/schemas/AssetTypeUpdate"
                                         }
                                     },
                                     "x-envelope": true
@@ -11319,7 +11319,7 @@
                         "description": "注册失败,参数校验错误"
                     },
                     "403": {
-                        "description": "自助注册已关闭(AUTH_SELF_REGISTRATION_ENABLED=false, 非 system_admin)"
+                        "description": "自助注册已关闭(AUTH_SELF_REGISTRATION_ENABLED=false)"
                     }
                 }
             }
@@ -13432,17 +13432,17 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/DepartmentRequest"
+                                "$ref": "#/components/schemas/DepartmentUpdateRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/DepartmentRequest"
+                                "$ref": "#/components/schemas/DepartmentUpdateRequest"
                             }
                         },
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/DepartmentRequest"
+                                "$ref": "#/components/schemas/DepartmentUpdateRequest"
                             }
                         }
                     },
@@ -13469,7 +13469,7 @@
                                             "example": "查询成功"
                                         },
                                         "data": {
-                                            "$ref": "#/components/schemas/Department"
+                                            "$ref": "#/components/schemas/DepartmentUpdate"
                                         }
                                     },
                                     "x-envelope": true
@@ -13502,17 +13502,17 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedDepartmentRequest"
+                                "$ref": "#/components/schemas/PatchedDepartmentUpdateRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedDepartmentRequest"
+                                "$ref": "#/components/schemas/PatchedDepartmentUpdateRequest"
                             }
                         },
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/PatchedDepartmentRequest"
+                                "$ref": "#/components/schemas/PatchedDepartmentUpdateRequest"
                             }
                         }
                     }
@@ -13538,7 +13538,7 @@
                                             "example": "查询成功"
                                         },
                                         "data": {
-                                            "$ref": "#/components/schemas/Department"
+                                            "$ref": "#/components/schemas/DepartmentUpdate"
                                         }
                                     },
                                     "x-envelope": true
@@ -17010,6 +17010,113 @@
                     }
                 }
             },
+            "AssetTypeUpdate": {
+                "type": "object",
+                "description": "资产类型更新序列化器（M6 下沉 Service 配套）\n\n【M6】更新仅允许白名单字段（type_name/type_description/sort_order/is_active），\ntype_code/parent/path/level/recordcode 等编码与层级字段一律只读——树形变更\n必须走受控路径（层级/物化路径/审计统一在服务层）。只读集合由白名单补集\n推导，与 Service 写入集合共用同一常量（DR-1）。继承基类以携带\nparent_type_code 等 declared 字段——DRF 对 Meta.fields 中无法解析为模型\n字段的名称抛 ImproperlyConfigured（build_unknown_field），故 fields 直接\n引用基类 Meta 而非重新声明（同 DepartmentUpdateSerializer 先例）。",
+                "properties": {
+                    "recordcode": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "记录编码",
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    "type_code": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "类型编码",
+                        "description": "资产类型唯一编码(用于树形结构标识)"
+                    },
+                    "type_name": {
+                        "type": "string",
+                        "title": "类型名称",
+                        "description": "资产类型的显示名称",
+                        "maxLength": 100
+                    },
+                    "parent": {
+                        "type": "string",
+                        "nullable": true,
+                        "title": "父级类型",
+                        "description": "父级资产类型(FK 指向 recordcode),null 表示顶级",
+                        "readOnly": true
+                    },
+                    "parent_type_code": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "父级类型编码"
+                    },
+                    "path": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "物化路径",
+                        "description": "从根到当前节点的完整路径,如 /ASSETTYPE-001/IT-001/DEV-001"
+                    },
+                    "level": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "title": "层级",
+                        "description": "资产类型在树形结构中的层级,顶级为0"
+                    },
+                    "type_description": {
+                        "type": "string",
+                        "nullable": true,
+                        "title": "类型描述",
+                        "description": "资产类型的详细描述"
+                    },
+                    "sort_order": {
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "title": "排序",
+                        "description": "同级资产类型之间的排序权重,数字越小越靠前"
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "title": "是否启用",
+                        "description": "控制记录是否激活"
+                    }
+                },
+                "required": [
+                    "level",
+                    "parent",
+                    "parent_type_code",
+                    "path",
+                    "recordcode",
+                    "type_code"
+                ]
+            },
+            "AssetTypeUpdateRequest": {
+                "type": "object",
+                "description": "资产类型更新序列化器（M6 下沉 Service 配套）\n\n【M6】更新仅允许白名单字段（type_name/type_description/sort_order/is_active），\ntype_code/parent/path/level/recordcode 等编码与层级字段一律只读——树形变更\n必须走受控路径（层级/物化路径/审计统一在服务层）。只读集合由白名单补集\n推导，与 Service 写入集合共用同一常量（DR-1）。继承基类以携带\nparent_type_code 等 declared 字段——DRF 对 Meta.fields 中无法解析为模型\n字段的名称抛 ImproperlyConfigured（build_unknown_field），故 fields 直接\n引用基类 Meta 而非重新声明（同 DepartmentUpdateSerializer 先例）。",
+                "properties": {
+                    "type_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "类型名称",
+                        "description": "资产类型的显示名称",
+                        "maxLength": 100
+                    },
+                    "type_description": {
+                        "type": "string",
+                        "nullable": true,
+                        "title": "类型描述",
+                        "description": "资产类型的详细描述"
+                    },
+                    "sort_order": {
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "title": "排序",
+                        "description": "同级资产类型之间的排序权重,数字越小越靠前"
+                    },
+                    "is_active": {
+                        "type": "boolean",
+                        "title": "是否启用",
+                        "description": "控制记录是否激活"
+                    }
+                }
+            },
             "AssetUpdate": {
                 "type": "object",
                 "description": "资产更新序列化器\n\n排除 recordcode 和 asset_code(后端自动生成,不可修改)。\n排除 asset_current_status(状态变更只允许走 FSM 专用入口,禁止经通用更新接口直改)。\n未知字段一律 400(StrictUnknownFieldMixin,DRF 默认静默忽略被收紧)。\n前端传入业务编码(asset_type_code/contract_code/storage_code/employee_jobcode),\nDRF SlugRelatedField 自动转换为 recordcode 存入数据库。\n\n乐观锁: version 必填(write_only),承载客户端加载时的版本快照,服务端锁内比对,\n不一致抛 ResourceConflictError(VERSION_CONFLICT, 409)。严格必填对 PUT/PATCH 均生效\n(validate() 显式校验存在性,覆盖 partial=True 忽略 required 的 PATCH 路径)。",
@@ -20129,6 +20236,117 @@
                 "required": [
                     "department_code",
                     "sort_order"
+                ]
+            },
+            "DepartmentUpdate": {
+                "type": "object",
+                "description": "部门更新序列化器（M1 下沉 Service 配套）\n\n【M1】更新仅允许白名单字段（department_name/department_information/sort_order），\nparent/path/level/department_code/recordcode 等层级与标识字段一律只读——\n改父必须走 move_department（环检测/层级/物化路径/审计统一在服务层）。\n只读集合由白名单补集推导，与 Service 写入集合共用同一常量（DR-1）。\n继承基类以携带 parent_department_code/parent_name 等 declared 字段——\nDRF 对 Meta.fields 中无法解析为模型字段的名称抛 ImproperlyConfigured\n（build_unknown_field），故 fields 直接引用基类列表而非重新声明。",
+                "properties": {
+                    "recordcode": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "记录编码",
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    "department_code": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "部门编码",
+                        "description": "部门唯一标识编码"
+                    },
+                    "department_name": {
+                        "type": "string",
+                        "title": "部门名称",
+                        "description": "部门显示名称",
+                        "maxLength": 100
+                    },
+                    "department_information": {
+                        "type": "string",
+                        "title": "部门信息员",
+                        "description": "部门信息负责人",
+                        "maxLength": 20
+                    },
+                    "parent": {
+                        "type": "string",
+                        "nullable": true,
+                        "title": "上级部门",
+                        "description": "上级部门(FK 指向 recordcode),null 表示根部门",
+                        "readOnly": true
+                    },
+                    "parent_department_code": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "上级部门业务编码"
+                    },
+                    "parent_name": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "上级部门名称"
+                    },
+                    "path": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "物化路径",
+                        "description": "从根到当前节点的完整路径,如 /DEPT-001/IT-001/DEV-001"
+                    },
+                    "level": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "title": "部门层级",
+                        "description": "部门层级:0=根部门,1=一级部门,最大 6 层"
+                    },
+                    "sort_order": {
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "title": "排序顺序",
+                        "description": "数字越小排序越靠前,用于控制前端显示顺序"
+                    }
+                },
+                "required": [
+                    "department_code",
+                    "department_information",
+                    "department_name",
+                    "level",
+                    "parent",
+                    "parent_department_code",
+                    "parent_name",
+                    "path",
+                    "recordcode"
+                ]
+            },
+            "DepartmentUpdateRequest": {
+                "type": "object",
+                "description": "部门更新序列化器（M1 下沉 Service 配套）\n\n【M1】更新仅允许白名单字段（department_name/department_information/sort_order），\nparent/path/level/department_code/recordcode 等层级与标识字段一律只读——\n改父必须走 move_department（环检测/层级/物化路径/审计统一在服务层）。\n只读集合由白名单补集推导，与 Service 写入集合共用同一常量（DR-1）。\n继承基类以携带 parent_department_code/parent_name 等 declared 字段——\nDRF 对 Meta.fields 中无法解析为模型字段的名称抛 ImproperlyConfigured\n（build_unknown_field），故 fields 直接引用基类列表而非重新声明。",
+                "properties": {
+                    "department_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "部门名称",
+                        "description": "部门显示名称",
+                        "maxLength": 100
+                    },
+                    "department_information": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "部门信息员",
+                        "description": "部门信息负责人",
+                        "maxLength": 20
+                    },
+                    "sort_order": {
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "title": "排序顺序",
+                        "description": "数字越小排序越靠前,用于控制前端显示顺序"
+                    }
+                },
+                "required": [
+                    "department_information",
+                    "department_name"
                 ]
             },
             "Employee": {
@@ -23588,49 +23806,16 @@
                     }
                 }
             },
-            "PatchedAssetTypeRequest": {
+            "PatchedAssetTypeUpdateRequest": {
                 "type": "object",
-                "description": "资产类型序列化器\n\n输出字段:\n- parent: FK ID(recordcode)\n- parent_type_code: 业务编码(方便前端显示)\n- path: 物化路径",
+                "description": "资产类型更新序列化器（M6 下沉 Service 配套）\n\n【M6】更新仅允许白名单字段（type_name/type_description/sort_order/is_active），\ntype_code/parent/path/level/recordcode 等编码与层级字段一律只读——树形变更\n必须走受控路径（层级/物化路径/审计统一在服务层）。只读集合由白名单补集\n推导，与 Service 写入集合共用同一常量（DR-1）。继承基类以携带\nparent_type_code 等 declared 字段——DRF 对 Meta.fields 中无法解析为模型\n字段的名称抛 ImproperlyConfigured（build_unknown_field），故 fields 直接\n引用基类 Meta 而非重新声明（同 DepartmentUpdateSerializer 先例）。",
                 "properties": {
-                    "recordcode": {
-                        "type": "string",
-                        "nullable": true,
-                        "title": "记录编码",
-                        "description": "后端生成的全局唯一编码,用于外键引用",
-                        "maxLength": 64
-                    },
-                    "type_code": {
-                        "type": "string",
-                        "minLength": 1,
-                        "title": "类型编码",
-                        "description": "资产类型唯一编码(用于树形结构标识)",
-                        "maxLength": 30
-                    },
                     "type_name": {
                         "type": "string",
                         "minLength": 1,
                         "title": "类型名称",
                         "description": "资产类型的显示名称",
                         "maxLength": 100
-                    },
-                    "parent": {
-                        "type": "string",
-                        "nullable": true,
-                        "title": "父级类型",
-                        "description": "父级资产类型(FK 指向 recordcode),null 表示顶级"
-                    },
-                    "path": {
-                        "type": "string",
-                        "title": "物化路径",
-                        "description": "从根到当前节点的完整路径,如 /ASSETTYPE-001/IT-001/DEV-001",
-                        "maxLength": 500
-                    },
-                    "level": {
-                        "type": "integer",
-                        "maximum": 2147483647,
-                        "minimum": -2147483648,
-                        "title": "层级",
-                        "description": "资产类型在树形结构中的层级,顶级为0"
                     },
                     "type_description": {
                         "type": "string",
@@ -24011,24 +24196,10 @@
                     }
                 }
             },
-            "PatchedDepartmentRequest": {
+            "PatchedDepartmentUpdateRequest": {
                 "type": "object",
-                "description": "部门基础序列化器\n\n用于部门的 CRUD 操作和基础展示。\n\n输出字段:\n- parent: FK ID(recordcode)\n- parent_department_code: 业务编码(方便前端显示)\n- path: 物化路径",
+                "description": "部门更新序列化器（M1 下沉 Service 配套）\n\n【M1】更新仅允许白名单字段（department_name/department_information/sort_order），\nparent/path/level/department_code/recordcode 等层级与标识字段一律只读——\n改父必须走 move_department（环检测/层级/物化路径/审计统一在服务层）。\n只读集合由白名单补集推导，与 Service 写入集合共用同一常量（DR-1）。\n继承基类以携带 parent_department_code/parent_name 等 declared 字段——\nDRF 对 Meta.fields 中无法解析为模型字段的名称抛 ImproperlyConfigured\n（build_unknown_field），故 fields 直接引用基类列表而非重新声明。",
                 "properties": {
-                    "recordcode": {
-                        "type": "string",
-                        "nullable": true,
-                        "title": "记录编码",
-                        "description": "后端生成的全局唯一编码,用于外键引用",
-                        "maxLength": 64
-                    },
-                    "department_code": {
-                        "type": "string",
-                        "minLength": 1,
-                        "title": "部门编码",
-                        "description": "部门唯一标识编码",
-                        "maxLength": 20
-                    },
                     "department_name": {
                         "type": "string",
                         "minLength": 1,
@@ -24042,25 +24213,6 @@
                         "title": "部门信息员",
                         "description": "部门信息负责人",
                         "maxLength": 20
-                    },
-                    "parent": {
-                        "type": "string",
-                        "nullable": true,
-                        "title": "上级部门",
-                        "description": "上级部门(FK 指向 recordcode),null 表示根部门"
-                    },
-                    "path": {
-                        "type": "string",
-                        "title": "物化路径",
-                        "description": "从根到当前节点的完整路径,如 /DEPT-001/IT-001/DEV-001",
-                        "maxLength": 500
-                    },
-                    "level": {
-                        "type": "integer",
-                        "maximum": 2147483647,
-                        "minimum": -2147483648,
-                        "title": "部门层级",
-                        "description": "部门层级:0=根部门,1=一级部门,最大 6 层"
                     },
                     "sort_order": {
                         "type": "integer",
@@ -24527,7 +24679,7 @@
             },
             "PatchedUnregisteredAssetUpdateRequest": {
                 "type": "object",
-                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。",
+                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。\n\n【第4批·步骤6】fields 引用 constants.UNREGISTERED_UPDATE_ALLOWED_FIELDS\n(DR-1 单源,与 Service 写入集合共用);CreateSerializer 保留 12 创建字段\n(创建期契约,含 scenario_type/discovery_date/related_asset,不经本白名单)。",
                 "properties": {
                     "asset_name": {
                         "type": "string",
@@ -26853,7 +27005,7 @@
             },
             "UnregisteredAssetUpdate": {
                 "type": "object",
-                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。",
+                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。\n\n【第4批·步骤6】fields 引用 constants.UNREGISTERED_UPDATE_ALLOWED_FIELDS\n(DR-1 单源,与 Service 写入集合共用);CreateSerializer 保留 12 创建字段\n(创建期契约,含 scenario_type/discovery_date/related_asset,不经本白名单)。",
                 "properties": {
                     "asset_name": {
                         "type": "string",
@@ -26915,7 +27067,7 @@
             },
             "UnregisteredAssetUpdateRequest": {
                 "type": "object",
-                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。",
+                "description": "未登记资产更新序列化器\n\n用于更新未登记资产信息的请求验证。\n仅允许更新白名单内的字段。\n\n【第4批·步骤6】fields 引用 constants.UNREGISTERED_UPDATE_ALLOWED_FIELDS\n(DR-1 单源,与 Service 写入集合共用);CreateSerializer 保留 12 创建字段\n(创建期契约,含 scenario_type/discovery_date/related_asset,不经本白名单)。",
                 "properties": {
                     "asset_name": {
                         "type": "string",

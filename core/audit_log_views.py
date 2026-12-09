@@ -23,6 +23,7 @@ from core.audit_log_filters import (
     AUDIT_OPERATION_TYPE_DISPLAY_MAP,
     InvalidAuditLogFilters,
     parse_audit_log_filters,
+    parse_days,
 )
 from core.audit_query_service import AuditLogQueryService
 from core.excel_export import (
@@ -360,16 +361,15 @@ class RecentAuditLogsView(ResponseWrapperMixin, APIView):
     )
     def get(self, request: Any) -> Response:
         """获取最近审计日志"""
-        days = request.query_params.get("days", "7")
-
+        # 【第4批·步骤5】days 解析收敛 parse_days（default=7，DR-1 单一实现）；
+        # 空串=默认 7 天（原 int("") ValueError→400 的行为变更已在提交说明声明）；
+        # 非法/越界经 InvalidAuditLogFilters→error_response（默认 400，文案逐字不变）
         try:
-            days_int = int(days)
-            if days_int < 1 or days_int > 365:
-                return error_response(message="days 参数必须在 1-365 之间")
-        except ValueError:
-            return error_response(message="days 参数必须是整数")
+            days_int = parse_days(request.query_params.get("days"), default=7)
+        except InvalidAuditLogFilters as exc:
+            return error_response(message=str(exc))
 
-        logs = AuditLogQueryService.get_recent_logs(days_int)
+        logs = AuditLogQueryService.get_recent_logs(days_int)  # type: ignore[arg-type]
 
         paginator = CustomPageNumberPagination()
         page = paginator.paginate_queryset(logs, request)

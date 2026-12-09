@@ -12,6 +12,7 @@ from apps.usermanagement.department_serializers import (
     DepartmentMoveSerializer,
     DepartmentSerializer,
     DepartmentSortSerializer,
+    DepartmentUpdateSerializer,
 )
 from apps.usermanagement.employee_serializers import (
     EmployeeBatchCreateSerializer,
@@ -34,6 +35,7 @@ __all__ = [
     "DepartmentMoveSerializer",
     "DepartmentSerializer",
     "DepartmentSortSerializer",
+    "DepartmentUpdateSerializer",
     "EmployeeBatchCreateSerializer",
     "EmployeeBatchDeleteSerializer",
     "EmployeeBatchItemSerializer",

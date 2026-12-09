@@ -21,6 +21,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.unregisteredasset.constants import UNREGISTERED_UPDATE_ALLOWED_FIELDS
 from apps.unregisteredasset.models import UnregisteredAsset
 from core.batch_mixins import BaseBatchDeleteSerializer
 
@@ -100,21 +101,15 @@ class UnregisteredAssetUpdateSerializer(serializers.ModelSerializer):  # type: i
 
     用于更新未登记资产信息的请求验证。
     仅允许更新白名单内的字段。
+
+    【第4批·步骤6】fields 引用 constants.UNREGISTERED_UPDATE_ALLOWED_FIELDS
+    (DR-1 单源,与 Service 写入集合共用);CreateSerializer 保留 12 创建字段
+    (创建期契约,含 scenario_type/discovery_date/related_asset,不经本白名单)。
     """
 
     class Meta:
         model = UnregisteredAsset
-        fields = [
-            "asset_name",
-            "asset_brand",
-            "asset_specification",
-            "unregistered_asset_type",
-            "estimated_value",
-            "discovery_location",
-            "unregistered_asset_storage",
-            "handle_description",
-            "attachments",
-        ]
+        fields = list(UNREGISTERED_UPDATE_ALLOWED_FIELDS)
         extra_kwargs = {field: {"required": False} for field in fields}
 
 

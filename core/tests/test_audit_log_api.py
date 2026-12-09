@@ -375,6 +375,40 @@ def test_recent_should_return_error_when_days_out_of_range(auditor_client, audit
     assert "days 参数必须在 1-365 之间" in response.data["message"]
 
 
+# 【第4批·步骤5】days 双语义（parse_days 单一解析，DR-1）：
+# recent 空串=默认 7 天（原 int("") ValueError→400 的行为变更已在提交说明声明）；
+# 列表/导出空串=不做 days 时间下界（与既有假值短路语义一致）；
+# 列表越界/负数由「接受/空集」收敛为 400（口径归一预期副作用，留痕备查）。
+
+
+def test_recent_should_use_default_7_when_days_empty(auditor_client, audit_logs):
+    """recent days="" → 200 且默认 7 天（三条日志均在窗口内）。"""
+    response = auditor_client.get("/api/v1/audit-logs/recent/", {"days": ""})
+    assert response.status_code == 200
+    assert response.data["data"]["count"] == 3
+
+
+def test_list_should_not_filter_by_days_when_days_empty(auditor_client, audit_logs):
+    """列表 days="" → 200 且未产生 days 时间下界（全部三条可见）。"""
+    response = auditor_client.get("/api/v1/audit-logs/", {"days": ""})
+    assert response.status_code == 200
+    assert response.data["data"]["count"] == 3
+
+
+def test_list_should_return_error_when_days_out_of_range(auditor_client, audit_logs):
+    """列表 days=400 → 400 精确文案（原接受 → 口径归一行为变更）。"""
+    response = auditor_client.get("/api/v1/audit-logs/", {"days": "400"})
+    assert response.status_code == 400
+    assert "days 参数必须在 1-365 之间" in response.data["message"]
+
+
+def test_list_should_return_error_when_days_negative(auditor_client, audit_logs):
+    """列表 days=-1 → 400 精确文案（原未来下界空集 → 口径归一行为变更）。"""
+    response = auditor_client.get("/api/v1/audit-logs/", {"days": "-1"})
+    assert response.status_code == 400
+    assert "days 参数必须在 1-365 之间" in response.data["message"]
+
+
 def test_by_app_label_should_return_logs(auditor_client, audit_logs):
     response = auditor_client.get("/api/v1/audit-logs/by-app/department/")
     assert response.status_code == 200

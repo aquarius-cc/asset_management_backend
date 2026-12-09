@@ -37,6 +37,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.assetmanagement.state_machine import InvalidTransitionError
+from apps.unregisteredasset.constants import UNREGISTERED_UPDATE_ALLOWED_FIELDS
 from apps.unregisteredasset.handlers import (
     _handle_s1_create_and_damaged,
     _handle_s1_create_and_recycle,
@@ -52,24 +53,6 @@ from utils.update_whitelist import apply_whitelisted_updates, filter_whitelisted
 
 
 logger = logging.getLogger(__name__)
-
-
-# ==========================================
-# 字段白名单:允许更新的字段
-# ==========================================
-UNREGISTERED_UPDATE_ALLOWED_FIELDS = frozenset(
-    [
-        "asset_name",
-        "asset_brand",
-        "asset_specification",
-        "unregistered_asset_type",
-        "estimated_value",
-        "discovery_location",
-        "unregistered_asset_storage",
-        "handle_description",
-        "attachments",
-    ]
-)
 
 
 def _validate_create_scenario(data: dict[str, Any]) -> None:

@@ -34,15 +34,18 @@ def _limit_parameter() -> OpenApiParameter:
     )
 
 
-def _parse_int_param(query_params: QueryDict, key: str, default: int, upper: int) -> int:
+def _parse_int_param(query_params: QueryDict, key: str, default: int, upper: int, lower: int = 1) -> int:
     """仪表盘 query 参数统一解析（M-28 / BF-140：同形 try/except 去重，DR-1）。
 
-    缺省/空值/非法值回退 default，超 upper 时钳位。limit（默认 10/上限 100）
-    与 days（默认 30/上限 365）共用。两者均为非分页 top-N/时间窗参数，
-    豁免 B4 page/page_size 分页规范（backend-business-rules.md B4 豁免条款）。
+    缺省/空值/非法值回退 default，超 upper 时钳位，低于 lower 时抬升（M7：
+    limit 负值经 Django QuerySet 切片构造即抛 ValueError「Negative indexing is
+    not supported」→ 未处理异常 500，故下界钳位为视图层主修复点；limit=0 由
+    空集变 1 条、days=0 由零宽窗口变 1 天，行为变更已在提交说明声明）。
+    limit（默认 10/上限 100）与 days（默认 30/上限 365）共用。两者均为非分页
+    top-N/时间窗参数，豁免 B4 page/page_size 分页规范（backend-business-rules.md B4 豁免条款）。
     """
     try:
-        return min(int(query_params.get(key, default) or default), upper)
+        return max(lower, min(int(query_params.get(key, default) or default), upper))
     except (ValueError, TypeError):
         return default
 

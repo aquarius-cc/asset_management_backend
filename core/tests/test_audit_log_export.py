@@ -112,6 +112,24 @@ class TestAuditLogExport:
         assert response.status_code == 400
         assert "无效的操作类型" in response.data["message"]
 
+    # 【第4批·步骤5】导出 days 双语义（与列表/Recent 共用 parse_days，DR-1 单源直证）
+    def test_export_days_empty_no_lower_bound(self, db):
+        """导出 days="" → 200 且未产生 days 时间下界（全部两条可见）。"""
+        _seed_logs()
+        user = _make_user("exp-aud-days-empty", EmployeeRole.AUDITOR)
+        codes = _export_record_codes(user, "?days=")
+        assert codes == {"DEPT-EXP-1", "EMP-EXP-1"}
+
+    def test_export_days_out_of_range_400(self, db):
+        """导出 days=400 → 400 精确文案（原接受 → 口径归一行为变更，与列表同文案）。"""
+        user = _make_user("exp-aud-days-bad", EmployeeRole.AUDITOR)
+        url = reverse("audit-log-export") + "?days=400"
+        request = APIRequestFactory().get(url)
+        force_authenticate(request, user=user)
+        response = AuditLogExportView.as_view()(request)
+        assert response.status_code == 400
+        assert "days 参数必须在 1-365 之间" in response.data["message"]
+
     def test_export_regular_user_403(self, db):
         _seed_logs()
         user = _make_user("exp-aud-regular", EmployeeRole.REGULAR_USER)

@@ -35,7 +35,7 @@ from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
 
-class DepartmentViewSet(  # type: ignore[misc]
+class DepartmentViewSet(
     BatchDeleteViewMixin,
     LoggingMixin,
     ResponseWrapperMixin,
@@ -56,16 +56,33 @@ class DepartmentViewSet(  # type: ignore[misc]
     pagination_class = CustomPageNumberPagination
 
     def get_serializer_class(self):  # type: ignore[no-untyped-def]
-        """【BF-204】create 使用可写 parent_department_code 的子序列化器,其余沿用基类"""
+        """【BF-204】create 使用可写 parent_department_code 的子序列化器;
+        【M1】update/partial_update 使用白名单 DepartmentUpdateSerializer(层级字段只读);
+        其余沿用基类"""
         if self.action == "create":
             from apps.usermanagement.department_serializers import DepartmentCreateSerializer
 
             return DepartmentCreateSerializer
+        if self.action in ("update", "partial_update"):
+            from apps.usermanagement.department_serializers import DepartmentUpdateSerializer
+
+            return DepartmentUpdateSerializer
         return super().get_serializer_class()
 
     def perform_create(self, serializer) -> None:  # type: ignore[no-untyped-def]
         """【BF-204】创建委托 DepartmentService(层级/路径/sort_order/审计统一在服务层)"""
         serializer.instance = DepartmentService.create_department(dict(serializer.validated_data))
+
+    def perform_update(self, serializer) -> None:  # type: ignore[no-untyped-def]
+        """【M1】更新委托 DepartmentService(白名单/行锁/重名映射/审计统一在服务层)"""
+        operator_jobcode, operator_name = resolve_operator(self.request.user)  # type: ignore[arg-type]
+        DepartmentService.update_department(
+            serializer.instance.department_code,
+            dict(serializer.validated_data),
+            operator_jobcode=operator_jobcode,
+            operator_name=operator_name,
+        )
+        serializer.instance.refresh_from_db()
 
     def perform_destroy(self, instance: Any) -> None:
         """【BF-215/S1】单条删除下沉 DepartmentService,守卫/行锁/审计与批量同源"""
@@ -316,8 +333,12 @@ class DepartmentViewSet(  # type: ignore[misc]
             return error_response(message="参数验证失败", errors=serializer.errors)
 
         target_parent_code = serializer.validated_data.get("target_parent_department_code")
+        operator_jobcode, operator_name = resolve_operator(request.user)
         updated_department = DepartmentService.move_department(
-            department_code=department_code, target_parent_code=target_parent_code
+            department_code=department_code,
+            target_parent_code=target_parent_code,
+            operator_jobcode=operator_jobcode,
+            operator_name=operator_name,
         )
 
         return success_response(data=DepartmentSerializer(updated_department).data, message="部门移动成功")

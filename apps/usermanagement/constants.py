@@ -1,0 +1,8 @@
+"""用户管理模块共享常量（DR-1：业务规则单一实现）。"""
+
+# 部门更新接口白名单：Serializer 只读补集与 Service 写入集合共用
+DEPARTMENT_UPDATE_ALLOWED_FIELDS = (
+    "department_name",
+    "department_information",
+    "sort_order",
+)

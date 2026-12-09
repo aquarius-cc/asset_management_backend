@@ -9,6 +9,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.assetmanagement.constants import ASSET_TYPE_UPDATE_ALLOWED_FIELDS
 from apps.assetmanagement.models import (
     AssetType,
     Contract,
@@ -76,6 +77,24 @@ class AssetTypeSerializer(serializers.ModelSerializer[AssetType]):
             "sort_order",
             "is_active",
         ]
+
+
+class AssetTypeUpdateSerializer(AssetTypeSerializer):
+    """资产类型更新序列化器（M6 下沉 Service 配套）
+
+    【M6】更新仅允许白名单字段（type_name/type_description/sort_order/is_active），
+    type_code/parent/path/level/recordcode 等编码与层级字段一律只读——树形变更
+    必须走受控路径（层级/物化路径/审计统一在服务层）。只读集合由白名单补集
+    推导，与 Service 写入集合共用同一常量（DR-1）。继承基类以携带
+    parent_type_code 等 declared 字段——DRF 对 Meta.fields 中无法解析为模型
+    字段的名称抛 ImproperlyConfigured（build_unknown_field），故 fields 直接
+    引用基类 Meta 而非重新声明（同 DepartmentUpdateSerializer 先例）。
+    """
+
+    class Meta(AssetTypeSerializer.Meta):
+        read_only_fields = tuple(
+            f for f in AssetTypeSerializer.Meta.fields if f not in ASSET_TYPE_UPDATE_ALLOWED_FIELDS
+        )
 
 
 # ==================== Contract 序列化器 ====================

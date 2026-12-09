@@ -46,8 +46,21 @@ class EmployeeService:
 
     @staticmethod
     def _lock_employee_for_binding(employee_jobcode: str) -> Employee:
-        """行级锁锁定员工(绑定/解绑/替换共用)"""
-        return Employee.objects.select_for_update().get(employee_jobcode=employee_jobcode, is_deleted=False)  # type: ignore[no-any-return]
+        """行级锁锁定员工(绑定/解绑/替换共用)。
+
+        【第4批·步骤5/M9】员工不存在/已软删由裸 DoesNotExist(全局处理器未映射→500)
+        收敛为 AppValidationError(400+EMPLOYEE_NOT_FOUND),与 _resolve_auth_user_target
+        的 AUTH_USER_NOT_FOUND 先例同构(同端点组单错误口径,schema/前端零改动)。
+        """
+        try:
+            return Employee.objects.select_for_update().get(  # type: ignore[no-any-return]
+                employee_jobcode=employee_jobcode, is_deleted=False
+            )
+        except Employee.DoesNotExist:
+            raise AppValidationError(
+                detail=f"员工 {employee_jobcode} 不存在",
+                error_code="EMPLOYEE_NOT_FOUND",
+            ) from None
 
     @staticmethod
     def _resolve_auth_user_target(auth_username: str, current_jobcode: str) -> AuthUser:

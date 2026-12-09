@@ -17,6 +17,7 @@ from apps.assetmanagement.serializers import (
     AssetTypeBatchCreateSerializer,
     AssetTypeBatchDeleteSerializer,
     AssetTypeSerializer,
+    AssetTypeUpdateSerializer,
 )
 from apps.assetmanagement.services import AssetTypeService
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
@@ -46,6 +47,23 @@ class AssetTypeViewSet(  # type: ignore[misc]
     def get_queryset(self) -> QuerySet[AssetType]:
         # RBAC: AssetType 为全局资源,仅按软删除过滤(Selector 单源;M-06)
         return AssetTypeSelector.get_all_asset_types()
+
+    def get_serializer_class(self):  # type: ignore[no-untyped-def]
+        """【M6】update/partial_update 使用白名单 AssetTypeUpdateSerializer(编码/层级字段只读);其余沿用基类"""
+        if self.action in ("update", "partial_update"):
+            return AssetTypeUpdateSerializer
+        return super().get_serializer_class()
+
+    def perform_update(self, serializer) -> None:  # type: ignore[no-untyped-def]
+        """【M6】更新委托 AssetTypeService(白名单/行锁/重名映射/审计统一在服务层)"""
+        operator_jobcode, operator_name = resolve_operator(self.request.user)  # type: ignore[arg-type]
+        AssetTypeService.update_asset_type(
+            serializer.instance.type_code,
+            dict(serializer.validated_data),
+            operator_jobcode=operator_jobcode,
+            operator_name=operator_name,
+        )
+        serializer.instance.refresh_from_db()
 
     admin_actions = [
         "create",

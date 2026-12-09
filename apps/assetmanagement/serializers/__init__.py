@@ -43,6 +43,7 @@ from apps.assetmanagement.serializers.asset_crud_serializers import (
 from apps.assetmanagement.serializers.base_model_serializers import (
     AssetTypeSerializer,
     AssettypeSimpleSerializer,
+    AssetTypeUpdateSerializer,
     CodeField,
     ContractCreateSerializer,
     ContractDetailSerializer,
@@ -157,6 +158,7 @@ __all__ = [
     "AssetTypeBatchCreateSerializer",
     "AssetTypeBatchDeleteSerializer",
     "AssetTypeSerializer",
+    "AssetTypeUpdateSerializer",
     "AssetUpdateSerializer",
     "AssettypeSimpleSerializer",
     "BrokenAssetBatchCreateItemSerializer",

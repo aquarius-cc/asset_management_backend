@@ -350,6 +350,24 @@ class TestLogoutDualChannel:
         with pytest.raises(TokenError):
             AuthService.refresh_tokens(tokens["refresh"])
 
+    def test_logout_records_username_as_record_code(self, api_client):
+        """【第4批·步骤6/轻微项】登出审计 record_code 原恒空(refresh payload 无 username claim,
+        仅 user_id=auth_id);改用 auth_id 反查 auth_username 后应落真实用户名(红绿回归锚:
+        修复前 record_code="" 致断言红,修复后=用户名绿)。审计经 on_commit(M-13),套
+        captureOnCommitCallbacks(execute=True) 强制落库(先例 test_service_coverage.py:453)。"""
+        from django.test import TestCase as DjangoTestCase
+
+        from core.models_audit import AuditLog
+
+        user = _make_user("lo_audit")
+        tokens = AuthService.issue_tokens(user)
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            AuthService.logout_user(refresh_token=tokens["refresh"])
+        log = AuditLog.objects.filter(app_label="authuser", operation_type="logout").order_by("-id").first()
+        assert log is not None
+        assert log.record_code == user.auth_username
+        assert log.record_code  # 非空(原恒空串 bug 回归锚)
+
     def test_logout_cookie_channel(self, api_client):
         _make_user("lo2")
         _login(api_client, username="lo2")

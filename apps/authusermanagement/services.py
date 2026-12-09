@@ -133,7 +133,16 @@ class AuthService:
 
             from apps.authusermanagement.audit_adapter import AuthAuditAdapter
 
-            AuthAuditAdapter.log_logout(token.get("username", "") if hasattr(token, "get") else "")
+            # 【第4批·步骤6/轻微项】登出审计 record_code 原恒空:refresh payload 无 username claim
+            # (仅 user_id=auth_id 主键,USER_ID_CLAIM 配置);改用 auth_id 反查 auth_username
+            # (与 refresh_tokens 解析同构)。审计 best-effort:用户不存在回退空串,不阻断登出。
+            username = ""
+            user_id = token.get("user_id") if hasattr(token, "get") else None
+            if user_id:
+                username = (
+                    AuthUser.objects.filter(auth_id=user_id).values_list("auth_username", flat=True).first() or ""
+                )
+            AuthAuditAdapter.log_logout(username)
 
         except TokenError as e:
             # TokenError 涵盖以下场景:

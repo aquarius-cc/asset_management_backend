@@ -215,7 +215,7 @@ class RegisterAPIView(APIView):
                 ],
             ),
             400: OpenApiResponse(description="注册失败,参数校验错误"),
-            403: OpenApiResponse(description="自助注册已关闭(AUTH_SELF_REGISTRATION_ENABLED=false, 非 system_admin)"),
+            403: OpenApiResponse(description="自助注册已关闭(AUTH_SELF_REGISTRATION_ENABLED=false)"),
         },
         tags=["认证管理"],
     )
@@ -224,9 +224,12 @@ class RegisterAPIView(APIView):
         用户注册
 
         【修复 S8】使用 RegisterSerializer,它会自动忽略 auth_is_staff 等敏感字段
-        【AUD-21 批次2】自助注册开关: 关闭时非 system_admin 一律 403(开关写在方法体内)
+        【AUD-21 批次2/第4批·步骤3】自助注册开关: 关闭时一律 403(开关写在方法体内)。
+        【第4批·步骤3】原 system_admin 豁免分支已删除——authentication_classes=[] 使
+        request.user 恒 Anonymous,豁免分支生产不可达(仅 force_authenticate 下可达);
+        管理员建号统一走 /auth/users/(IsSystemAdmin 门禁,与注册开关解耦)。
         """
-        if not settings.AUTH_SELF_REGISTRATION_ENABLED and not IsSystemAdmin().has_permission(request, self):
+        if not settings.AUTH_SELF_REGISTRATION_ENABLED:
             return error_response(message="自助注册已关闭", status_code=status.HTTP_403_FORBIDDEN)
         serializer = RegisterSerializer(data=request.data)
         if serializer.is_valid():

@@ -24,6 +24,7 @@ from typing import Any
 from django.db import IntegrityError, transaction
 
 from apps.usermanagement.audit_adapter import DepartmentAuditAdapter
+from apps.usermanagement.constants import DEPARTMENT_UPDATE_ALLOWED_FIELDS
 from apps.usermanagement.models import MAX_DEPARTMENT_LEVEL, Department
 from apps.usermanagement.selectors import DepartmentSelector, EmployeeSelector
 from apps.usermanagement.utils.department_cache import (
@@ -32,7 +33,12 @@ from apps.usermanagement.utils.department_cache import (
 )
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
-from core.exceptions import AppValidationError, BusinessLogicError, match_integrity_error_rules
+from core.exceptions import (
+    AppValidationError,
+    BusinessLogicError,
+    match_integrity_error_rules,
+    re_raise_or_map_integrity_error,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -163,7 +169,13 @@ class DepartmentService:
 
     @staticmethod
     @transaction.atomic
-    def move_department(department_code: str, target_parent_code: str | None) -> Department:
+    def move_department(
+        department_code: str,
+        target_parent_code: str | None,
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> Department:
         """
         移动部门到新的父部门下
 
@@ -177,6 +189,15 @@ class DepartmentService:
         锁内读取即前态复检基线——存在性/循环/层级校验全部基于持锁状态执行。
         取舍:子孙/祖先链行不入锁面(其变更方各自持「移动双方」锁互斥),环检在持锁
         复检点完成;三节点互换环由两两共享锁点串行化后被锁内复检拦截。
+
+        【M1】审计:仅两真实出口记录(_move_to_root 后/正常改父 save 后),
+        两 no-op(根→根/同父)不记;operator 两关键字参向后兼容两参调用。
+
+        Args:
+            department_code: 被移动部门编码
+            target_parent_code: 目标父部门编码(None 表示移为根部门)
+            operator_jobcode: 操作人工号(审计透传,可 None)
+            operator_name: 操作人姓名(审计透传,可 None)
         """
         # 获取要移动的部门(行锁内读取)
         locked = DepartmentSelector.lock_rows_for_move(department_code, target_parent_code)
@@ -186,6 +207,7 @@ class DepartmentService:
 
         old_path = department.path
         old_level = department.level
+        old_parent_code = department.parent.department_code if department.parent else None
 
         # 【BF-204】同父移动早退: parent 未变化(含 None→None)时为 no-op, 不改序号
         # [M-07/AUD-26] 移动前捕获旧祖先链 recordcode, 移动后逐一失效其 descendants 缓存
@@ -199,6 +221,9 @@ class DepartmentService:
                 return department
             result = DepartmentService._move_to_root(department, old_path, old_level)
             DepartmentService._invalidate_ancestors_cache(old_ancestor_codes)
+            DepartmentService._log_move_audit(
+                department, old_parent_code, old_path, old_level, operator_jobcode, operator_name
+            )
             return result
 
         target_parent = locked.get(target_parent_code)
@@ -224,6 +249,10 @@ class DepartmentService:
         department.sort_order = DepartmentSelector.next_sort_order(target_parent)
         department.save(update_fields=["parent", "level", "path", "sort_order"])
 
+        DepartmentService._log_move_audit(
+            department, old_parent_code, old_path, old_level, operator_jobcode, operator_name
+        )
+
         # 更新所有子孙的 path 和 level
         DepartmentService._update_children_paths_and_levels(department, old_path, old_level)
 
@@ -231,6 +260,33 @@ class DepartmentService:
         DepartmentService._invalidate_ancestors_cache(old_ancestor_codes)
 
         return department
+
+    @staticmethod
+    def _log_move_audit(
+        department: Department,
+        old_parent_code: str | None,
+        old_path: str,
+        old_level: int,
+        operator_jobcode: str | None,
+        operator_name: str | None,
+    ) -> None:
+        """【M1】移动审计:记录 old→new 的 parent/path/level。
+
+        复用 DepartmentAuditAdapter.log_update(on_commit robust 语义,
+        失败仅计数不回滚主事务,同 delete_department 口径)。仅两真实出口调用;
+        两 no-op(根→根/同父)不得调用。
+        """
+        DepartmentAuditAdapter.log_update(
+            department,
+            {"parent": old_parent_code, "path": old_path, "level": old_level},
+            {
+                "parent": department.parent.department_code if department.parent else None,
+                "path": department.path,
+                "level": department.level,
+            },
+            operator_jobcode,
+            operator_name,
+        )
 
     @staticmethod
     def _invalidate_ancestors_cache(recordcodes: list[str]) -> None:
@@ -370,6 +426,81 @@ class DepartmentService:
                 updated_count += 1
 
         return updated_count
+
+    @staticmethod
+    @transaction.atomic
+    def update_department(
+        department_code: str,
+        update_data: dict[str, Any],
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> Department:
+        """更新部门基础信息(M1 下沉 Service,与 delete_department 同构)。
+
+        【M1】仅白名单字段可写(DepartmentUpdateSerializer 补集同源,DR-1):
+        department_name/department_information/sort_order;parent/path/level/
+        department_code/recordcode 一律只读——改父必须走 move_department
+        (环检测/层级/物化路径/审计统一在服务层)。
+
+        流程: 白名单交集 → 空 PATCH 无锁早退 → 行锁内重取(NOT_FOUND)
+        → before 快照 → 内层 atomic save(update_fields+updated_at)
+        → 重名 IntegrityError 映射 → update 审计(on_commit robust 语义,
+        失败仅计数不回滚主事务,同 delete_department 口径)。
+
+        Args:
+            department_code: 部门编码(业务标识)
+            update_data: 序列化器白名单过滤后的更新数据
+            operator_jobcode: 操作人工号(审计透传,可 None)
+            operator_name: 操作人姓名(审计透传,可 None)
+
+        Returns:
+            Department: 更新后的部门实例
+
+        Raises:
+            AppValidationError: 部门不存在/已删除(NOT_FOUND)或名称重复(DUPLICATE_DEPARTMENT_NAME)
+        """
+        # 白名单交集(与 Serializer 只读补集共用同一常量,DR-1)
+        present = [field for field in update_data if field in DEPARTMENT_UPDATE_ALLOWED_FIELDS]
+
+        # 空 PATCH 早退: 无字段可写则不加锁不落审计(避免无意义行锁)
+        if not present:
+            locked = DepartmentSelector.get_department_by_code(department_code)
+            if not locked:
+                raise AppValidationError(
+                    detail=f"部门 {department_code} 不存在或已删除",
+                    error_code="NOT_FOUND",
+                )
+            return locked
+
+        # 行锁内重取(防并发丢更新,M-27 裸锁口径无超时映射)
+        locked = DepartmentSelector.lock_row_for_update(department_code)
+        if not locked:
+            raise AppValidationError(
+                detail=f"部门 {department_code} 不存在或已删除",
+                error_code="NOT_FOUND",
+            )
+
+        before_data = {field: getattr(locked, field) for field in present}
+
+        for field in present:
+            setattr(locked, field, update_data[field])
+
+        try:
+            with transaction.atomic():
+                # updated_at 为 auto_now,显式 update_fields 时必须列入(core/models.py)
+                locked.save(update_fields=[*present, "updated_at"])
+        except IntegrityError as exc:
+            re_raise_or_map_integrity_error(
+                exc,
+                "department_name",
+                "DUPLICATE_DEPARTMENT_NAME",
+                f"部门名称 {update_data.get('department_name', '')} 已存在",
+            )
+
+        after_data = {field: getattr(locked, field) for field in present}
+        DepartmentAuditAdapter.log_update(locked, before_data, after_data, operator_jobcode, operator_name)
+        return locked
 
     @staticmethod
     def batch_create_department(dept_data_list: list[dict[str, Any]]) -> dict[str, Any]:

@@ -24,13 +24,20 @@ from core.models_audit import AuditLog
 
 __all__ = [
     "AUDIT_OPERATION_TYPE_DISPLAY_MAP",
+    "DAYS_MAX",
+    "DAYS_MIN",
     "AuditLogFilters",
     "InvalidAuditLogFilters",
     "parse_audit_log_filters",
+    "parse_days",
 ]
 
 DATE_FORMAT = "%Y-%m-%d"
 DATE_FORMAT_ERROR = "格式错误,应为 YYYY-MM-DD"
+
+#: days 参数合法区间（与 RecentAuditLogsView 既有 1-365 口径逐字一致，DR-1 单一来源）
+DAYS_MIN = 1
+DAYS_MAX = 365
 
 #: 操作类型取值 -> 中文标签，用于导出列的 display_map（单一事实来源）
 AUDIT_OPERATION_TYPE_DISPLAY_MAP = dict(AuditLog.OPERATION_TYPE_CHOICES)
@@ -73,15 +80,46 @@ def _parse_date(raw: str | None, field: str) -> tuple[datetime | None, str | Non
         return None, f"{field} {DATE_FORMAT_ERROR}"
 
 
+def parse_days(value: str | None, default: int | None) -> int | None:
+    """解析 ``days`` 查询参数（列表/导出/Recent 共用，DR-1 单一实现）。
+
+    空值（None/空串）返回 ``default``（列表/导出传 None=不做 days 时间下界；
+    Recent 传 7=默认最近一周）。非整数或越界（1-365）抛
+    :class:`InvalidAuditLogFilters`，文案与 RecentAuditLogsView 既有口径逐字一致。
+
+    Args:
+        value: ``request.query_params.get("days")`` 原始值
+        default: 空值时返回的默认值（None 表示不产生时间下界）
+
+    Returns:
+        钳校验通过的天数，或 default
+
+    Raises:
+        InvalidAuditLogFilters: 非整数或不在 1-365 区间
+    """
+    if not value:
+        return default
+    try:
+        days_int = int(value)
+    except ValueError:
+        raise InvalidAuditLogFilters("days 参数必须是整数") from None
+    if days_int < DAYS_MIN or days_int > DAYS_MAX:
+        raise InvalidAuditLogFilters(f"days 参数必须在 {DAYS_MIN}-{DAYS_MAX} 之间")
+    return days_int
+
+
 def _parse_time_range(
     days: str | None, start_date: str | None, end_date: str | None
 ) -> tuple[datetime | None, datetime | None]:
-    """解析时间条件：``days`` 与日期范围互斥。非法时抛 InvalidAuditLogFilters。"""
-    if days:
-        try:
-            return timezone.now() - timedelta(days=int(days)), None
-        except ValueError:
-            raise InvalidAuditLogFilters("days 参数必须是整数") from None
+    """解析时间条件：``days`` 与日期范围互斥。非法时抛 InvalidAuditLogFilters。
+
+    【第4批·步骤5】days 解析收敛 parse_days（default=None：空串=不做 days
+    时间下界，与既有 ``if days:`` 假值短路语义一致；越界/非整数由 parse_days
+    统一抛错，文案不变）。
+    """
+    days_int = parse_days(days, default=None)
+    if days_int is not None:
+        return timezone.now() - timedelta(days=days_int), None
     start_time, error = _parse_date(start_date, "start_date")
     if error:
         raise InvalidAuditLogFilters(error)

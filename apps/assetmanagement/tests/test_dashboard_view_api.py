@@ -315,6 +315,40 @@ class TestParseIntParam:
     def test_days_non_numeric_returns_default(self):
         assert _parse_int_param(self._qp("days=abc"), "days", 30, 365) == 30
 
+    # 【M7 第4批·步骤4】下界钳位锚：负值经 Django QuerySet 切片构造即抛
+    # ValueError（Negative indexing is not supported）→ 未处理异常 500；
+    # 钳位 lower=1 后 limit/days 恒 ≥1（视图层主修复点，选择器不加死守卫）。
+    def test_limit_negative_clamped_to_lower(self):
+        assert _parse_int_param(self._qp("limit=-1"), "limit", 10, 100) == 1
+
+    def test_limit_zero_clamped_to_lower(self):
+        """行为变更：limit=0 由空集（[:0]）变 1 条（提交说明已声明）。"""
+        assert _parse_int_param(self._qp("limit=0"), "limit", 10, 100) == 1
+
+    def test_days_negative_clamped_to_lower(self):
+        assert _parse_int_param(self._qp("days=-1"), "days", 30, 365) == 1
+
+    def test_days_zero_clamped_to_lower(self):
+        """行为变更：days=0 由零宽窗口变 1 天（提交说明已声明）。"""
+        assert _parse_int_param(self._qp("days=0"), "days", 30, 365) == 1
+
+    @pytest.mark.django_db
+    def test_recent_out_assets_endpoint_negative_limit_ok(self, authenticated_client, asset, user):
+        """端点集成（M7 回归锚）：limit=-1 钳位为 1，不再 500（原负切片 ValueError）。"""
+        url = reverse("dashboard-recent-out-assets")
+        response = authenticated_client.get(url, {"limit": "-1"})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["code"] == 0
+        assert len(response.data["data"]) <= 1
+
+    @pytest.mark.django_db
+    def test_recent_recycle_assets_endpoint_negative_limit_ok(self, authenticated_client, asset, user):
+        """端点集成：recent_recycle_assets 同形钳位（:89 调用点双向覆盖）。"""
+        url = reverse("dashboard-recent-recycle-assets")
+        response = authenticated_client.get(url, {"limit": "-1"})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["code"] == 0
+
     @pytest.mark.django_db
     def test_recent_out_assets_endpoint_honors_limit(self, authenticated_client, asset, user):
         """端点集成：limit 经 _parse_int_param 生效（默认返回不超上限）。"""

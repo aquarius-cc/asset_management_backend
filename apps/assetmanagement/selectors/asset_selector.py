@@ -477,6 +477,23 @@ class AssetTypeSelector:
         return AssetType.objects.filter(type_code=type_code, is_deleted=False).exists()
 
     @staticmethod
+    def lock_row_for_update(type_code: str) -> AssetType | None:
+        """更新专用(M6): 行锁内读取未删除资产类型, 不存在返回 None。
+
+        锁形态与同域 get_*_for_update 范式一致(damaged/outasset/contract/waste);
+        M-27 裸 select_for_update 口径, 无超时映射。显式 is_deleted=False 为
+        防御性冗余(SoftDeleteManager 已隐式排除), 随本 Selector 既有编码风格。
+        须在调用方 @transaction.atomic 内使用。
+
+        Args:
+            type_code: 资产类型编码
+
+        Returns:
+            锁内资产类型实例或 None
+        """
+        return AssetType.objects.select_for_update().filter(type_code=type_code, is_deleted=False).first()
+
+    @staticmethod
     def get_root_types() -> QuerySet[AssetType]:
         """获取所有顶级资产类型(parent FK 为 null)"""
         return AssetType.objects.filter(parent__isnull=True).order_by("sort_order", "type_code")

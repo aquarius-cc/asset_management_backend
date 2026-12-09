@@ -13,12 +13,13 @@ from typing import Any
 
 from django.db import IntegrityError, transaction
 
+from apps.assetmanagement.constants import ASSET_TYPE_UPDATE_ALLOWED_FIELDS
 from apps.assetmanagement.models import MAX_ASSET_TYPE_LEVEL, AssetType  # type: ignore[attr-defined]
 from apps.assetmanagement.selectors import AssetSelector, AssetTypeSelector
 from core.audit_service import GenericAuditService
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
-from core.exceptions import AppValidationError, match_integrity_error_rules
+from core.exceptions import AppValidationError, match_integrity_error_rules, re_raise_or_map_integrity_error
 
 
 def _resolve_parent_asset_type(asset_type_data: dict[str, Any]) -> AssetType | None:
@@ -145,6 +146,90 @@ class AssetTypeService:
         )
 
         return asset_type  # type: ignore[no-any-return]
+
+    @staticmethod
+    @transaction.atomic
+    def update_asset_type(
+        type_code: str,
+        update_data: dict[str, Any],
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> AssetType:
+        """更新资产类型基础信息(M6 下沉 Service,与 delete_asset_type 同构)。
+
+        【M6】仅白名单字段可写(AssetTypeUpdateSerializer 补集同源,DR-1):
+        type_name/type_description/sort_order/is_active;type_code/parent/path/
+        level/recordcode 一律只读——树形变更必须走受控路径(层级/物化路径/审计
+        统一在服务层)。
+
+        流程: 白名单交集 → 空 PATCH 无锁早退 → 行锁内重取(ASSET_TYPE_NOT_FOUND)
+        → before 快照 → 内层 atomic save(update_fields+updated_at)
+        → 重名 IntegrityError 映射 → update 审计(on_commit robust 语义,
+        失败仅计数不回滚主事务,同 create/delete 口径)。
+
+        Args:
+            type_code: 资产类型编码(业务标识)
+            update_data: 序列化器白名单过滤后的更新数据
+            operator_jobcode: 操作人工号(审计透传,可 None)
+            operator_name: 操作人姓名(审计透传,可 None)
+
+        Returns:
+            AssetType: 更新后的资产类型实例
+
+        Raises:
+            AppValidationError: 资产类型不存在/已删除(ASSET_TYPE_NOT_FOUND)
+                或名称重复(DUPLICATE_ASSET_TYPE_NAME)
+        """
+        # 白名单交集(与 Serializer 只读补集共用同一常量,DR-1)
+        present = [field for field in update_data if field in ASSET_TYPE_UPDATE_ALLOWED_FIELDS]
+
+        # 空 PATCH 早退: 无字段可写则不加锁不落审计(避免无意义行锁)
+        if not present:
+            locked = AssetTypeSelector.get_asset_type_by_code(type_code)
+            if not locked:
+                raise AppValidationError(
+                    detail=f"资产类型 {type_code} 不存在或已删除",
+                    error_code="ASSET_TYPE_NOT_FOUND",
+                )
+            return locked
+
+        # 行锁内重取(防并发丢更新,M-27 裸锁口径无超时映射)
+        locked = AssetTypeSelector.lock_row_for_update(type_code)
+        if not locked:
+            raise AppValidationError(
+                detail=f"资产类型 {type_code} 不存在或已删除",
+                error_code="ASSET_TYPE_NOT_FOUND",
+            )
+
+        before_data = {field: getattr(locked, field) for field in present}
+
+        for field in present:
+            setattr(locked, field, update_data[field])
+
+        try:
+            with transaction.atomic():
+                # updated_at 为 auto_now,显式 update_fields 时必须列入(core/models.py)
+                locked.save(update_fields=[*present, "updated_at"])
+        except IntegrityError as exc:
+            re_raise_or_map_integrity_error(
+                exc,
+                "type_name",
+                "DUPLICATE_ASSET_TYPE_NAME",
+                f"资产类型名称 {update_data.get('type_name', '')} 已存在",
+            )
+
+        after_data = {field: getattr(locked, field) for field in present}
+        GenericAuditService.log_update(
+            record_code=locked.recordcode,  # type: ignore[arg-type]
+            app_label="asset_type",
+            description=f"更新资产类型: {locked.type_name}",
+            before_data=before_data,
+            after_data=after_data,
+            operator_jobcode=operator_jobcode,
+            operator_name=operator_name,
+        )
+        return locked
 
     @staticmethod
     @transaction.atomic

@@ -60,6 +60,24 @@ class TestEmployeeAuthBinding:
             EmployeeService.bind_auth_user("BIND001", "no_such_user")
         assert exc_info.value.error_code == "AUTH_USER_NOT_FOUND"
 
+    # 【第4批·步骤5/M9 回归锚】员工不存在由裸 DoesNotExist(全局处理器未映射→500)
+    # 收敛为 400+EMPLOYEE_NOT_FOUND(与 AUTH_USER_NOT_FOUND 先例同构)
+    def test_bind_employee_not_found_maps_400(self):
+        with pytest.raises(ValidationError) as exc_info:
+            EmployeeService.bind_auth_user("NO_SUCH_EMP_M9", "auth_a")
+        assert exc_info.value.error_code == "EMPLOYEE_NOT_FOUND"
+        assert "不存在" in str(exc_info.value.detail)
+
+    def test_unbind_employee_not_found_maps_400(self):
+        with pytest.raises(ValidationError) as exc_info:
+            EmployeeService.unbind_auth_user("NO_SUCH_EMP_M9")
+        assert exc_info.value.error_code == "EMPLOYEE_NOT_FOUND"
+
+    def test_replace_employee_not_found_maps_400(self):
+        with pytest.raises(ValidationError) as exc_info:
+            EmployeeService.replace_auth_user("NO_SUCH_EMP_M9", "auth_a")
+        assert exc_info.value.error_code == "EMPLOYEE_NOT_FOUND"
+
     def test_bind_auth_user_already_bound_elsewhere(self, department, bind_employee, auth_user_a):
         other = Employee.objects.create(
             employee_jobcode="BIND002",

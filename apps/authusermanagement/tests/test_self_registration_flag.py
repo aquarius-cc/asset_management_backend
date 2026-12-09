@@ -60,11 +60,16 @@ class TestSelfRegistrationDisabled:
         assert not AuthUser.objects.filter(auth_username="anon_off1").exists()
 
     @override_settings(AUTH_SELF_REGISTRATION_ENABLED=False)
-    def test_register_system_admin_201(self, api_client):
+    def test_register_system_admin_403(self, api_client):
+        """【第4批·步骤3】死分支删除后: 开关关闭时 /auth/register/ 一律 403(含 force_authenticate 管理员)。
+
+        原 system_admin 豁免分支生产不可达(authentication_classes=[] 使 request.user 恒
+        Anonymous);管理员建号能力保留在 /auth/users/ create(见本文件 :110-122 用例)。
+        """
         api_client.force_authenticate(user=_system_admin())
         resp = api_client.post(REGISTER_URL, _payload("admin_made2", "13800000005"))
-        assert resp.status_code == 201
-        assert AuthUser.objects.filter(auth_username="admin_made2").exists()
+        assert resp.status_code == 403
+        assert not AuthUser.objects.filter(auth_username="admin_made2").exists()
 
 
 @pytest.mark.django_db

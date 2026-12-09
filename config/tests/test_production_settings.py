@@ -20,6 +20,7 @@ REQUIRED_ENV = {
     "DB_USER": "test_user",
     "DB_PASSWORD": "test_password_123",
     "REDIS_URL": "redis://:test-redis-password@localhost:6379/0",
+    "REDIS_CACHE_URL": "redis://:test-redis-password@localhost:6379/1",
 }
 
 
@@ -138,3 +139,51 @@ class TestRedisUrlCredentials:
 
         redis_url = production.CHANNEL_LAYERS["default"]["CONFIG"]["hosts"][0]
         assert "redis:" in redis_url or "localhost" in redis_url
+
+
+class TestRedisCacheSettings:
+    """批次 3/M10: 生产 CACHES 必须 fail-closed 指向 Redis(防 LocMem 静默退化)"""
+
+    def test_cache_backend_is_redis(self):
+        from config.settings import production
+
+        assert production.CACHES["default"]["BACKEND"] == "django.core.cache.backends.redis.RedisCache"
+
+    def test_cache_location_matches_env(self):
+        """LOCATION 必须等于注入的 REDIS_CACHE_URL(防硬编码/缺省值漂移)"""
+        from config.settings import production
+
+        assert production.CACHES["default"]["LOCATION"] == REQUIRED_ENV["REDIS_CACHE_URL"]
+
+    def test_cache_key_prefix_non_empty(self):
+        """KEY_PREFIX 非空(键空间隔离,与通道层 DB 0 并存不冲突)"""
+        from config.settings import production
+
+        assert production.CACHES["default"]["KEY_PREFIX"]
+
+    def test_cache_socket_timeout_positive(self):
+        """OPTIONS.socket_timeout > 0(防 Redis 阻塞拖死请求线程)"""
+        from config.settings import production
+
+        assert production.CACHES["default"]["OPTIONS"]["socket_timeout"] > 0
+
+    def test_missing_redis_cache_url_raises(self, monkeypatch):
+        """负向锚: REDIS_CACHE_URL 缺失 → importlib.reload(production) 抛 ImproperlyConfigured。
+
+        finally 恢复 env 并再 reload 复位模块状态, 且断言 CACHES 复位为 Redis
+        (防 reload 后模块态未复位的暗坑污染后续用例)。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        monkeypatch.delenv("REDIS_CACHE_URL", raising=False)
+        try:
+            with pytest.raises(ImproperlyConfigured, match="REDIS_CACHE_URL"):
+                importlib.reload(production)
+        finally:
+            monkeypatch.setenv("REDIS_CACHE_URL", REQUIRED_ENV["REDIS_CACHE_URL"])
+            importlib.reload(production)
+            assert production.CACHES["default"]["BACKEND"] == "django.core.cache.backends.redis.RedisCache"

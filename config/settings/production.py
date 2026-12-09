@@ -120,6 +120,26 @@ if not CHANNEL_LAYERS["default"]["CONFIG"]["hosts"][0]:  # type: ignore[index]
 if CHANNEL_LAYERS["default"]["BACKEND"] == "channels.layers.InMemoryChannelLayer":
     raise ImproperlyConfigured("生产环境禁止使用 InMemoryChannelLayer, 必须使用 Redis")
 
+# ==================== 应用缓存(批次 3/M10): 生产 fail-closed → Redis ====================
+# 登录锁定/DRF 限流/部门后代缓存共享 Redis(多 worker 计数一致,消除 LocMem 阈值放大)。
+# 与通道层隔离: 缓存用 DB 1、通道层用 DB 0(compose 注入 REDIS_CACHE_URL)。
+# fail-closed: 缺失即拒绝启动——LocMem 静默退化会放大锁定阈值(5 × worker 数)。
+REDIS_CACHE_URL = os.getenv("REDIS_CACHE_URL", "")
+if not REDIS_CACHE_URL:
+    raise ImproperlyConfigured("REDIS_CACHE_URL environment variable is required in production")
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_CACHE_URL,
+        "OPTIONS": {
+            "socket_timeout": CACHE_REDIS_SOCKET_TIMEOUT_SECONDS,
+            "socket_connect_timeout": CACHE_REDIS_CONNECT_TIMEOUT_SECONDS,
+            "retry_on_timeout": CACHE_REDIS_RETRY_ON_TIMEOUT,
+        },
+        "KEY_PREFIX": CACHE_REDIS_KEY_PREFIX,
+    }
+}
 
 # ==================== Sentry 错误追踪(B-观测性) ====================
 # 仅生产环境、通过 SENTRY_DSN 启用; 未设置时零侵入跳过

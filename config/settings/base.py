@@ -335,6 +335,13 @@ HEALTH_REDIS_SOCKET_TIMEOUT_SECONDS = 3
 HEALTH_REDIS_MAX_RETRIES = 0  # 默认 0 = 与修复前行为一致; 重试判定由编排层 retries=3 承担
 HEALTH_DB_STATEMENT_TIMEOUT_MS = 3000  # [D-13①] 探针 DB 查询 statement_timeout 兜底(PG 会话级; SQLite 跳过)
 
+# 应用缓存(批次 3/M10): 登录锁定/DRF 限流/部门后代缓存共享 Redis(多 worker 计数一致)。
+# AR-4 配置化: 缺省值保守(3s 超时 + 超时重试), 生产经 REDIS_CACHE_URL fail-closed 启用。
+CACHE_REDIS_SOCKET_TIMEOUT_SECONDS = config("CACHE_REDIS_SOCKET_TIMEOUT_SECONDS", default=3, cast=int)
+CACHE_REDIS_CONNECT_TIMEOUT_SECONDS = config("CACHE_REDIS_CONNECT_TIMEOUT_SECONDS", default=3, cast=int)
+CACHE_REDIS_RETRY_ON_TIMEOUT = config("CACHE_REDIS_RETRY_ON_TIMEOUT", default=True, cast=bool)
+CACHE_REDIS_KEY_PREFIX = config("CACHE_REDIS_KEY_PREFIX", default="ams:cache")
+
 # Logging
 LOGGING: dict[str, Any] = {
     "version": 1,

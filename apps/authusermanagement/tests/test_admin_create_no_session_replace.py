@@ -1,9 +1,9 @@
 """
-管理端建号会话替换收口回归测试（批次 3/M4，BF-219）
+管理端建号会话替换 + 响应体 token 剥离收口回归测试（批次 3/M4 BF-219 + 批次 P1-1 BF-220）
 
 覆盖：
-- system_admin 经 POST /api/v1/auth/users/ 建号 → 201，响应体仍回传新账号
-  access/refresh（对外契约不变，§1.3 不触发）
+- system_admin 经 POST /api/v1/auth/users/ 建号 → 201，响应体**不含**新账号
+  access/refresh（BF-220 剥离 issue_tokens，§1.3 [HALT] 审批 2026-12-10）
 - 响应**不**再写 Set-Cookie（asset_access_token/asset_refresh_token/csrftoken）：
   管理员浏览器既有会话不被静默替换成新用户（登录 CSRF/会话混淆面收口）
 - 预置 sentinel cookie 在响应后原样保留（红锚：修复前被响应 Set-Cookie 覆盖 → 红）
@@ -57,7 +57,7 @@ def _admin() -> AuthUser:
 
 @pytest.mark.django_db
 class TestAdminCreateDoesNotReplaceSession:
-    """BF-219/M4: 管理端建号不再以 Set-Cookie 替换管理员自身会话"""
+    """BF-219/M4 + BF-220: 管理端建号不替换管理员会话, 且响应体不含新账号 token"""
 
     def test_admin_create_does_not_replace_admin_session(self, api_client):
         api_client.force_authenticate(user=_admin())
@@ -68,7 +68,9 @@ class TestAdminCreateDoesNotReplaceSession:
         resp = api_client.post(ADMIN_CREATE_URL, _payload("m4new", "13800009991"))
 
         assert resp.status_code == 201
-        assert "access" in resp.data["data"] and "refresh" in resp.data["data"]  # 契约不变
+        assert (
+            "access" not in resp.data["data"] and "refresh" not in resp.data["data"]
+        )  # BF-220: 响应体不含新账号 token
         # 硬锚: 响应不写任何 JWT cookie(会话替换面收口的核心判据)
         assert "asset_access_token" not in resp.cookies
         assert "asset_refresh_token" not in resp.cookies

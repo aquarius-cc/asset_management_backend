@@ -105,10 +105,11 @@ class AuthUserViewSet(viewsets.ModelViewSet):  # type: ignore[type-arg]
         serializer = self.get_serializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
-            data = {"user": AuthUserSerializer(user).data, **AuthService.issue_tokens(user)}
+            data = {"user": AuthUserSerializer(user).data}
             response = success_response(data=data, message="注册成功", status_code=status.HTTP_201_CREATED)
-            # 【BF-219/M4】管理端建号不写当前浏览器 Cookie: 响应体仍回传新账号 token(契约不变),
-            # 但不再以 Set-Cookie 静默替换管理员自身会话(登录 CSRF/会话混淆面收口)。
+            # 【BF-220】管理端建号响应体不含新账号 token: 新账号须走 /auth/login/ 自取会话。
+            # 【BF-219/M4】已收口 Set-Cookie 会话替换面;本批进一步剥离响应体 issue_tokens
+            # (§1.3 [HALT] 审批 2026-12-10, 前端消费方评估零 token 依赖)。
             # 匿名/管理注册双入口的 Cookie 下发仍由 RegisterAPIView/LoginAPIView 承担。
             return response
         return error_response(message="注册失败", errors=serializer.errors, status_code=status.HTTP_400_BAD_REQUEST)

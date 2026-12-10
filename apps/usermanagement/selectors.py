@@ -391,21 +391,18 @@ class DepartmentSelector:
     def lock_row_for_create_guard(recordcode: str) -> Department | None:
         """【BF-216】写侧守卫专用: 按 recordcode 弱锁行内读取部门, 已软删/不存在返回 None。
 
-        锁形态照 contract_selector._lock_contract(BF-210 修复⑤范式):
-        PG → select_for_update(no_key=True) 弱锁; 否则回落普通 select_for_update()。
-        锁键 = recordcode(防软删后 department_code 被活跃行复用锁错行, BF-215 账本:11762)。
-        用 all_objects(SoftDeleteManager 默认排除软删行, 锁不到软删行则复检失效) +
-        显式 is_deleted=False 过滤——锁内复检语义, 不存在/已软删返回 None。
+        锁形态照 contract_selector._lock_contract(BF-210 修复⑤范式): PG → no_key 弱锁 /
+        非 PG 回落普通锁。锁键 = recordcode(防软删后 department_code 复用锁错行, BF-215 账本:11762)。
+        用 all_objects(SoftDeleteManager 默认排除软删行则锁不到软删行)+ 显式 is_deleted=False 锁内复检。
         须在调用方 @transaction.atomic 内使用。
 
         Args:
-            recordcode: 部门 recordcode(FK to_field)
-
-        Returns:
-            锁内未删除部门实例或 None
+            recordcode: 部门 recordcode(FK to_field)。Returns: 锁内未删除部门实例或 None。
         """
-        qs = Department.all_objects.select_for_update(no_key=True) if connection.vendor == "postgresql" else (
-            Department.all_objects.select_for_update()
+        qs = (
+            Department.all_objects.select_for_update(no_key=True)
+            if connection.vendor == "postgresql"
+            else Department.all_objects.select_for_update()
         )
         return qs.filter(recordcode=recordcode, is_deleted=False).first()
 

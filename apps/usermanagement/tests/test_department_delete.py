@@ -15,9 +15,13 @@ CI postgres:16 照常执行);其余用例双引擎可跑。
 BF-216 落地后 XPASS → strict 翻红 → 强制摘标记并同步账本。
 """
 
+import threading
+import time
+from collections.abc import Callable
+
 import pytest
 from django.core.cache import cache
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
 from django.test import TestCase as DjangoTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -28,6 +32,7 @@ from apps.authusermanagement.models import AuthUser
 from apps.usermanagement.audit_adapter import DepartmentAuditAdapter
 from apps.usermanagement.employee_serializers import EmployeeCreateSerializer
 from apps.usermanagement.models import Department, Employee, EmployeeRole
+from apps.usermanagement.selectors import DepartmentSelector
 from apps.usermanagement.services import DepartmentService, EmployeeService
 from apps.usermanagement.tests.factories import DepartmentFactory
 from apps.usermanagement.utils.department_cache import descendants_cache_key
@@ -58,6 +63,22 @@ def _next_phone() -> str:
     global _phone_seq
     _phone_seq += 1
     return f"139{_phone_seq:08d}"
+
+
+def run_in_thread(target: Callable[[], None], errors: list[str]) -> threading.Thread:
+    """独立线程执行 target;异常收口进 errors 由主线程断言(test_asset_contract_race.py:35-48 同构)。"""
+
+    def _target() -> None:
+        try:
+            target()
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {exc}")
+        finally:
+            connections.close_all()  # 关闭本线程 DB 连接,防悬挂会话阻塞测试库销毁
+
+    thread = threading.Thread(target=_target)
+    thread.start()
+    return thread
 
 
 def _make_user_client(username: str, role: EmployeeRole):
@@ -112,6 +133,7 @@ def race_serializer(leaf_dept):
             "employee_jobcode": "TD_RACE1",
             "employee_name": "竞态员工",
             "employee_phone": _next_phone(),
+            "employee_location": "TD竞态位置",
             "employee_department_code": leaf_dept.department_code,
         }
     )
@@ -330,10 +352,6 @@ class TestDeleteDepartmentLockSqlShape:
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="[BF-216] 另立项:写侧对称弱锁+锁内 is_deleted 复检(现状 create_employee 无部门守卫,残余竞态仍在)",
-)
 class TestDeleteDepartmentResidualRace:
     """B4 残余竞态特征化 — 断言修复后期望行为(当前 DID NOT RAISE → XFAIL 绿)。
 
@@ -352,3 +370,138 @@ class TestDeleteDepartmentResidualRace:
         with pytest.raises(AppValidationError) as exc_info:
             EmployeeService.create_employee(race_serializer.validated_data)
         assert exc_info.value.error_code == "DEPARTMENT_NOT_FOUND"
+
+
+@pytest.mark.django_db
+@requires_row_lock
+class TestDepartmentCreateGuardLockSqlShape:
+    """【BF-216】写侧守卫弱锁 SQL 形态(C 组范式,test_asset_contract_race.py:205-227 同构)。
+
+    守卫弱锁须发 FOR NO KEY UPDATE(PG);锁键 recordcode;锁内复检 is_deleted=False。
+    """
+
+    def test_create_employee_guard_weak_lock_shape(self, leaf_dept):
+        """create_employee 挂部门守卫发 FOR NO KEY UPDATE 弱锁(C 组范式)。"""
+        with CaptureQueriesContext(connection) as ctx, transaction.atomic():
+            EmployeeService.create_employee(
+                {
+                    "employee_jobcode": "TD_LOCK1",
+                    "employee_name": "锁形态员工",
+                    "employee_phone": _next_phone(),
+                    "employee_location": "TD锁形态位置",
+                    "employee_department": leaf_dept,
+                }
+            )
+        weak_sql = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"]]
+        assert weak_sql, "create_employee 守卫未发出 FOR NO KEY UPDATE 弱锁"
+
+    def test_create_department_parent_relock_weak_lock_shape(self, leaf_dept):
+        """create_department 父级重锁发 FOR NO KEY UPDATE 弱锁(C 组范式)。"""
+        with CaptureQueriesContext(connection) as ctx, transaction.atomic():
+            DepartmentService.create_department(
+                {
+                    "department_code": "TD_CHILD1",
+                    "department_name": "TD子部门",
+                    "department_information": "TD信息员",
+                    "parent": leaf_dept,
+                }
+            )
+        weak_sql = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"]]
+        assert weak_sql, "create_department 父级重锁未发出 FOR NO KEY UPDATE 弱锁"
+
+
+@pytest.mark.django_db(transaction=True)
+@requires_row_lock
+class TestDepartmentCreateRace:
+    """【BF-216】写侧守卫真并发(B 组范式,test_asset_contract_race.py:121-202 同构)。
+
+    确定性握手——持锁方先行,另一方确实撞锁;夹具行随 transaction=True 已提交、跨线程连接可见。
+    仅 create 两条(员工挂接 / 子部门挂接);update 侧本批未修(转 BF-222),加入必红。
+    """
+
+    def test_delete_then_attach_employee_rejected(self, leaf_dept):
+        """先删后挂:删除方持强锁先提交 → 挂接方 DEPARTMENT_NOT_FOUND、零员工。"""
+        code = leaf_dept.department_code
+        errors: list[str] = []
+        results: list[str] = []
+        ev_locked = threading.Event()
+        hold = threading.Event()
+        payload = {
+            "employee_jobcode": "TD_race_attach",
+            "employee_name": "竞态挂接员工",
+            "employee_phone": _next_phone(),
+            "employee_location": "TD竞态位置",
+            "employee_department": leaf_dept,
+        }
+
+        def deleter_work() -> None:
+            with transaction.atomic():
+                DepartmentSelector.lock_row_for_delete(code)  # 持强锁,制造确定性竞态窗口
+                ev_locked.set()
+                hold.wait(timeout=5)
+                leaf_dept.delete()  # 软删提交(行锁内)
+                results.append("ok")
+
+        def creator_work() -> None:
+            ev_locked.wait(timeout=5)
+            time.sleep(0.3)  # 等删除方持锁后才发起,保证确实撞锁
+            try:
+                EmployeeService.create_employee(dict(payload))
+                results.append("ok")
+            except AppValidationError as exc:
+                results.append(exc.error_code or "")
+
+        t_deleter = run_in_thread(deleter_work, errors)
+        assert ev_locked.wait(timeout=5), "删除方未能取得部门行锁"
+        t_creator = run_in_thread(creator_work, errors)
+        time.sleep(0.5)  # 等挂接方阻塞于行锁
+        hold.set()
+        t_deleter.join(timeout=30)
+        t_creator.join(timeout=30)
+
+        assert errors == []
+        assert sorted(results) == ["DEPARTMENT_NOT_FOUND", "ok"]
+        assert Employee.objects.filter(employee_jobcode="TD_race_attach").count() == 0
+
+    def test_delete_then_create_child_department_rejected(self, leaf_dept):
+        """先删后建子:删除方持强锁先提交 → 建子方 DEPARTMENT_NOT_FOUND、零子部门。"""
+        code = leaf_dept.department_code
+        errors: list[str] = []
+        results: list[str] = []
+        ev_locked = threading.Event()
+        hold = threading.Event()
+        child_payload = {
+            "department_code": "TD_race_child",
+            "department_name": "竞态子部门",
+            "department_information": "TD信息员",
+            "parent": leaf_dept,
+        }
+
+        def deleter_work() -> None:
+            with transaction.atomic():
+                DepartmentSelector.lock_row_for_delete(code)  # 持强锁,制造确定性竞态窗口
+                ev_locked.set()
+                hold.wait(timeout=5)
+                leaf_dept.delete()  # 软删提交(行锁内)
+                results.append("ok")
+
+        def creator_work() -> None:
+            ev_locked.wait(timeout=5)
+            time.sleep(0.3)  # 等删除方持锁后才发起,保证确实撞锁
+            try:
+                DepartmentService.create_department(dict(child_payload))
+                results.append("ok")
+            except AppValidationError as exc:
+                results.append(exc.error_code or "")
+
+        t_deleter = run_in_thread(deleter_work, errors)
+        assert ev_locked.wait(timeout=5), "删除方未能取得部门行锁"
+        t_creator = run_in_thread(creator_work, errors)
+        time.sleep(0.5)  # 等建子方阻塞于行锁
+        hold.set()
+        t_deleter.join(timeout=30)
+        t_creator.join(timeout=30)
+
+        assert errors == []
+        assert sorted(results) == ["DEPARTMENT_NOT_FOUND", "ok"]
+        assert Department.objects.filter(department_code="TD_race_child").count() == 0

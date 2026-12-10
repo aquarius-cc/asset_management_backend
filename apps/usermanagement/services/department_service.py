@@ -120,6 +120,19 @@ class DepartmentService:
         # 【BF-204】API 路径经 SlugRelatedField 后 parent 为 Department 实例
         parent = DepartmentService._resolve_parent(dept_data)
 
+        # 【BF-216】建子部门前按 parent recordcode 弱锁重取(防"先删父后建子"孤儿引用)。
+        # _resolve_parent 三分支返回的实例均可能 stale(校验 SELECT 非锁);锁内复检 is_deleted,
+        # 已软删/不存在 → DEPARTMENT_NOT_FOUND;用锁内新行参与后续 level/path 计算。
+        # parent=None(根部门)不锁。
+        if parent:
+            # recordcode 类型 str|None(core/models.py:null=True);getattr 归一规避 mypy arg-type(BF-210 教训④)。
+            locked_parent = DepartmentSelector.lock_row_for_create_guard(getattr(parent, "recordcode", None) or "")
+            if locked_parent is None:
+                raise AppValidationError(
+                    detail=f"上级部门 {parent.department_code} 不存在或已删除", error_code="DEPARTMENT_NOT_FOUND"
+                )
+            parent = locked_parent
+
         # 计算层级和路径
         if parent:
             dept_data["parent"] = parent

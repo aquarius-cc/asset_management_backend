@@ -29,7 +29,7 @@ from django.db.models import QuerySet
 
 from apps.usermanagement.employee_audit_adapter import EmployeeAuditAdapter
 from apps.usermanagement.models import Employee
-from apps.usermanagement.selectors import EmployeeSelector
+from apps.usermanagement.selectors import DepartmentSelector, EmployeeSelector
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
 from core.exceptions import AppValidationError, BusinessLogicError, match_integrity_error_rules
@@ -37,6 +37,25 @@ from core.exceptions import AppValidationError, BusinessLogicError, match_integr
 
 if TYPE_CHECKING:
     from apps.authusermanagement.models import AuthUser
+
+
+def _ensure_department_not_deleted(department: Any) -> None:
+    """【BF-216】写员工部门 FK 前的锁内守卫(BF-210 修复⑤范式同型)。
+
+    department 为 validated_data 中已解析的 Department 实例;None 直接放行(required=False 缺省不误拦)。
+    持锁读使删部门的 FOR UPDATE 与本事务严格互斥:
+      先删后挂 → 读到 is_deleted=True(锁内复检) → DEPARTMENT_NOT_FOUND;
+      先挂后删 → 对方等本事务提交,届时 exists_by_department 可见新员工。
+    弱锁形态(PG no_key)由 DepartmentSelector.lock_row_for_create_guard 收敛(DR-1)。
+    """
+    if department is None:
+        return
+    # recordcode 类型 str|None(core/models.py:null=True);getattr 归一规避 mypy arg-type(BF-210 教训④)。
+    # 正常路径 FK to_field=recordcode 的实例 recordcode 必非空;None 属异常数据,锁内复检兜底拒绝。
+    locked = DepartmentSelector.lock_row_for_create_guard(getattr(department, "recordcode", None) or "")
+    if locked is None:
+        code = getattr(department, "department_code", str(department))
+        raise AppValidationError(detail=f"部门 {code} 不存在或已删除", error_code="DEPARTMENT_NOT_FOUND") from None
 
 
 class EmployeeService:
@@ -256,6 +275,11 @@ class EmployeeService:
             raise AppValidationError(
                 detail=f"工号 {employee_data['employee_jobcode']} 已存在", error_code="DUPLICATE_EMPLOYEE_JOBCODE"
             )
+
+        # 【BF-216】写员工部门 FK 前锁内守卫(防"先删后挂"孤儿引用,BF-210 修复⑤范式同型)。
+        # employee_department 为 validated_data 中已解析的 Department 实例(SlugRelatedField);
+        # None(未挂部门)直接放行(required=False 缺省不误拦)。
+        _ensure_department_not_deleted(employee_data.get("employee_department"))
 
         # 【BF-139 / M-26】并发重复建号兜底: 内层 atomic(savepoint) + 约束冲突映射业务错误码
         try:

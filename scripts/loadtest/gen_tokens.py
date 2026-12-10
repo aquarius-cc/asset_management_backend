@@ -25,6 +25,7 @@ def setup_django():
     os.environ.setdefault("DB_USER", "postgres")
     os.environ.setdefault("DB_PASSWORD", "loadtest_db_pass")
     os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+    os.environ.setdefault("REDIS_CACHE_URL", "redis://localhost:6379/1")
     os.environ.setdefault("SECRET_KEY", "loadtest_secret_x1234567890abcdefghij")
     django.setup()
 

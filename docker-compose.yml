@@ -39,6 +39,8 @@ services:
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
       # Redis 配置（WebSocket 通道层）
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      # 应用缓存（登录锁定/限流/部门后代缓存，DB 1 与通道层 DB 0 隔离；缺省 dev，prod override 强制显式注入）
+      - REDIS_CACHE_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/1
     volumes:
       # 静态文件挂载
       - static_volume:/app/staticfiles

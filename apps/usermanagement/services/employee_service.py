@@ -22,17 +22,23 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
+from apps.usermanagement.constants import EMPLOYEE_UPDATE_ALLOWED_FIELDS
 from apps.usermanagement.employee_audit_adapter import EmployeeAuditAdapter
 from apps.usermanagement.models import Employee
 from apps.usermanagement.selectors import DepartmentSelector, EmployeeSelector
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
-from core.exceptions import AppValidationError, BusinessLogicError, match_integrity_error_rules
+from core.exceptions import (
+    AppValidationError,
+    BusinessLogicError,
+    match_integrity_error_rules,
+    re_raise_or_map_integrity_error,
+)
 
 
 if TYPE_CHECKING:
@@ -58,18 +64,35 @@ def _ensure_department_not_deleted(department: Any) -> None:
         raise AppValidationError(detail=f"部门 {code} 不存在或已删除", error_code="DEPARTMENT_NOT_FOUND") from None
 
 
+class EmployeeUpdateResult(NamedTuple):
+    """员工更新结果(P3-14): 更新后实例 + 变更字段 before/after 快照。
+
+    快照由 Service 在行锁内捕获(仅变更字段), 审计落库仍在 View
+    (employee_view.py update)——审计载荷口径与部门/资产类型同构(DR-1)。
+    employee_department 为模型实例, 快照侧映射为 employee_department_code
+    (避免 JSONField 序列化模型实例失败)。
+    """
+
+    employee: Employee
+    before_data: dict[str, Any]
+    after_data: dict[str, Any]
+
+
 class EmployeeService:
     """
     员工服务
     """
 
     @staticmethod
-    def _lock_employee_for_binding(employee_jobcode: str) -> Employee:
-        """行级锁锁定员工(绑定/解绑/替换共用)。
+    def _lock_employee_for_write(employee_jobcode: str) -> Employee:
+        """行级锁锁定员工(绑定/解绑/替换/更新共用)。
 
         【第4批·步骤5/M9】员工不存在/已软删由裸 DoesNotExist(全局处理器未映射→500)
         收敛为 AppValidationError(400+EMPLOYEE_NOT_FOUND),与 _resolve_auth_user_target
         的 AUTH_USER_NOT_FOUND 先例同构(同端点组单错误口径,schema/前端零改动)。
+
+        【P3-14】由 _lock_employee_for_binding 泛化而来(绑定三方法 + update_employee
+        共用;锁形态 select_for_update 不变,仅命名与 docstring 扩展)。
         """
         try:
             return Employee.objects.select_for_update().get(  # type: ignore[no-any-return]
@@ -135,7 +158,7 @@ class EmployeeService:
             BusinessLogicError: 绑定冲突
         """
         # 锁定目标员工
-        employee = EmployeeService._lock_employee_for_binding(employee_jobcode)
+        employee = EmployeeService._lock_employee_for_write(employee_jobcode)
 
         if employee.auth_user_id is not None:
             raise BusinessLogicError(
@@ -182,7 +205,7 @@ class EmployeeService:
             AppValidationError: 员工不存在
             BusinessLogicError: 员工未绑定认证账号
         """
-        employee = EmployeeService._lock_employee_for_binding(employee_jobcode)
+        employee = EmployeeService._lock_employee_for_write(employee_jobcode)
 
         if employee.auth_user_id is None:
             raise BusinessLogicError(
@@ -231,7 +254,7 @@ class EmployeeService:
             BusinessLogicError: 替换冲突
         """
         # 锁定目标员工
-        employee = EmployeeService._lock_employee_for_binding(employee_jobcode)
+        employee = EmployeeService._lock_employee_for_write(employee_jobcode)
 
         old_auth_username = employee.auth_user.auth_username if employee.auth_user else None
 
@@ -482,3 +505,86 @@ class EmployeeService:
         Employee.objects.bulk_update(employees_to_update, ["sort_order"])
 
         return EmployeeSelector.get_employees_ordered_by_sort(jobcode_list)
+
+    @staticmethod
+    @transaction.atomic
+    def update_employee(employee_jobcode: str, update_data: dict[str, Any]) -> EmployeeUpdateResult:
+        """更新员工基础信息(P3-14,与 update_department 同构;BF-222 闭合)。
+
+        【BF-222】employee_view.py 旧实现直走 perform_update 绕过 Service——
+        改挂部门无 _ensure_department_not_deleted 守卫(先删后挂孤儿引用),
+        且并发更新无行锁(丢更新)。本方法将写侧收敛入 Service:
+        白名单交集 → 空 PATCH 无锁早退 → 行锁内重取(NOT_FOUND)
+        → 锁内部门守卫 → before 快照(仅变更字段)→ 内层 atomic save
+        → 手机号冲突映射 → after 快照。
+
+        审计仍在 View(employee_view.py update): 快照由本方法锁内捕获并经
+        EmployeeUpdateResult 返回,视图调 EmployeeAuditAdapter.log_update
+        (审计载荷口径与部门/资产类型同构,DR-1)。
+        employee_department 为模型实例,快照侧映射为 employee_department_code
+        (避免 JSONField 序列化模型实例失败;BF-222 拍板:变更字段快照)。
+
+        Args:
+            employee_jobcode: 员工工号(业务标识)
+            update_data: 序列化器 validated_data(employee_department_code 已解析为
+                Department 实例,键名 employee_department)
+
+        Returns:
+            EmployeeUpdateResult: 更新后实例 + 变更字段 before/after 快照
+
+        Raises:
+            AppValidationError: 员工不存在/已软删(EMPLOYEE_NOT_FOUND)、
+                部门已删(DEPARTMENT_NOT_FOUND)、手机号重复(DUPLICATE_EMPLOYEE_PHONE)
+        """
+        # 白名单交集(与 EmployeeUpdateSerializer 可写字段同源,DR-1)
+        present = [field for field in update_data if field in EMPLOYEE_UPDATE_ALLOWED_FIELDS]
+
+        # 空 PATCH 早退: 无字段可写则不加锁不落审计(避免无意义行锁)。
+        # Selector 走默认 manager(SoftDeleteManager 过滤软删): 软删员工 → None → 400。
+        if not present:
+            existing = EmployeeSelector.get_employee_by_jobcode(employee_jobcode)
+            if existing is None:
+                raise AppValidationError(
+                    detail=f"员工 {employee_jobcode} 不存在",
+                    error_code="EMPLOYEE_NOT_FOUND",
+                )
+            return EmployeeUpdateResult(existing, {}, {})
+
+        # 行锁内重取(防并发丢更新;绑定三方法同锁形态,_lock_employee_for_write 共用)
+        locked = EmployeeService._lock_employee_for_write(employee_jobcode)
+
+        # 【BF-216 同型】写部门 FK 前锁内守卫(先删后挂孤儿引用拦截);
+        # 仅当更新集含 employee_department 时调用(与 create_employee 口径一致)。
+        if "employee_department" in present:
+            _ensure_department_not_deleted(update_data.get("employee_department"))
+
+        # before 快照(仅变更字段,锁内捕获防审计时序失真;部门映射为编码避免模型实例入 JSON)
+        before_data = {
+            field: (
+                getattr(locked, field).department_code if field == "employee_department" else getattr(locked, field)
+            )
+            for field in present
+        }
+
+        for field in present:
+            setattr(locked, field, update_data[field])
+
+        try:
+            with transaction.atomic():
+                # updated_at 为 auto_now,显式 update_fields 时必须列入(core/models.py)
+                locked.save(update_fields=[*present, "updated_at"])
+        except IntegrityError as exc:
+            re_raise_or_map_integrity_error(
+                exc,
+                "employee_phone",
+                "DUPLICATE_EMPLOYEE_PHONE",
+                f"手机号 {update_data.get('employee_phone', '')} 已存在",
+            )
+
+        after_data = {
+            field: (
+                getattr(locked, field).department_code if field == "employee_department" else getattr(locked, field)
+            )
+            for field in present
+        }
+        return EmployeeUpdateResult(locked, before_data, after_data)

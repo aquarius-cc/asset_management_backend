@@ -41,6 +41,7 @@ from core.pagination import CustomPageNumberPagination
 from core.permissions import CanExportExcel, IsSystemAdmin
 from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
+from utils.user_utils import resolve_operator
 
 
 if TYPE_CHECKING:
@@ -222,23 +223,34 @@ class EmployeeViewSet(  # type: ignore[misc]
 
     def update(self, request: "Request", *args: Any, **kwargs: Any) -> "Response":
         """更新员工(含审计日志)"""
+        # 【P3-14/BF-222】写侧下沉 EmployeeService.update_employee: 白名单/行锁/部门守卫/
+        # 手机号冲突映射统一在 Service(与 update_department 同构)。审计快照为 Service 锁内
+        # 捕获的变更字段快照(EmployeeUpdateResult),空 PATCH(before_data 空)不写审计;响应仍用
+        # serializer.data 保持原字段集。docstring 刻意保持原样——spectacular 以 action
+        # docstring 为端点 description,改动即 baseline schema 漂移(destroy 同教训)。
         partial = kwargs.pop("partial", False)
         instance = self.get_object()
-        before_data = EmployeeDetailSerializer(instance).data
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        # get_serializer 返回 BaseSerializer, 运行时为 Serializer 子类
-        self.perform_update(serializer)  # type: ignore[arg-type]
-        after_data = EmployeeDetailSerializer(instance).data
-        from apps.usermanagement.employee_audit_adapter import EmployeeAuditAdapter
-
-        EmployeeAuditAdapter.log_update(
-            instance,
-            before_data,
-            after_data,
-            request.user.auth_username if hasattr(request.user, "auth_username") else None,
-            str(request.user) if hasattr(request.user, "__str__") else None,
+        result = EmployeeService.update_employee(
+            instance.employee_jobcode,
+            dict(serializer.validated_data),
         )
+        serializer.instance = result.employee
+        # result.employee 为 Service 内行锁重取+save 的实例,DB 值即权威;
+        # refresh_from_db 仅为对齐部门视图 perform_update 口径(防缓存残留)。
+        serializer.instance.refresh_from_db()
+        if result.before_data:
+            from apps.usermanagement.employee_audit_adapter import EmployeeAuditAdapter
+
+            operator_jobcode, operator_name = resolve_operator(request.user)  # type: ignore[arg-type]
+            EmployeeAuditAdapter.log_update(
+                result.employee,
+                result.before_data,
+                result.after_data,
+                operator_jobcode,
+                operator_name,
+            )
         return success_response(data=serializer.data, message="更新成功")
 
     def partial_update(self, request: "Request", *args: Any, **kwargs: Any) -> "Response":

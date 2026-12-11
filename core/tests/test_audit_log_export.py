@@ -130,6 +130,16 @@ class TestAuditLogExport:
         assert response.status_code == 400
         assert "days 参数必须在 1-365 之间" in response.data["message"]
 
+    def test_export_days_plus_start_date_400(self, db):
+        """【P3-10 行为变更锚】导出 days + start_date → 400 互斥文案（与列表同口径）。"""
+        user = _make_user("exp-aud-days-excl", EmployeeRole.AUDITOR)
+        url = reverse("audit-log-export") + "?days=7&start_date=2026-01-01"
+        request = APIRequestFactory().get(url)
+        force_authenticate(request, user=user)
+        response = AuditLogExportView.as_view()(request)
+        assert response.status_code == 400
+        assert "days 与 start_date/end_date 不能同时使用" in response.data["message"]
+
     def test_export_regular_user_403(self, db):
         _seed_logs()
         user = _make_user("exp-aud-regular", EmployeeRole.REGULAR_USER)

@@ -19,6 +19,11 @@ from typing import Any
 from django.utils import timezone
 
 from apps.assetmanagement.models import AssetOperationLog
+from core.audit_log_filters import (
+    InvalidAuditLogFilters,
+    parse_days,
+    validate_days_date_range_exclusive,
+)
 
 
 __all__ = [
@@ -74,12 +79,20 @@ def parse_time_range(
     """解析时间条件：``days`` 与日期范围互斥。返回 ``(start, end, 错误信息)``。
 
     ``end_date`` 取当天 23:59:59，使闭区间覆盖完整当日。
+
+    【P3-10】days 解析收敛 core.audit_log_filters.parse_days（DR-1 单源）：
+    越界（1-365）/非整数统一抛 InvalidAuditLogFilters，此处捕获转错误文案
+    （与审计日志列表/导出同文案）；互斥校验前置 validate_days_date_range_exclusive
+    （原实现 days 静默优先、日期范围被忽略，且 int(days) 无上界 → 超大值
+    timedelta OverflowError → 500）。空 days 无下界语义保持不变。
     """
-    if days:
-        try:
-            return timezone.now() - timedelta(days=int(days)), None, None
-        except ValueError:
-            return None, None, "days 参数必须是整数"
+    try:
+        validate_days_date_range_exclusive(days, start_date, end_date)
+        days_int = parse_days(days, default=None)
+    except InvalidAuditLogFilters as exc:
+        return None, None, str(exc)
+    if days_int is not None:
+        return timezone.now() - timedelta(days=days_int), None, None
 
     start_time, error = _parse_date(start_date, "start_date")
     if error:

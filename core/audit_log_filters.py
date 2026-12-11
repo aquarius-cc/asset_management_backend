@@ -24,12 +24,14 @@ from core.models_audit import AuditLog
 
 __all__ = [
     "AUDIT_OPERATION_TYPE_DISPLAY_MAP",
+    "DAYS_EXCLUSIVE_ERROR",
     "DAYS_MAX",
     "DAYS_MIN",
     "AuditLogFilters",
     "InvalidAuditLogFilters",
     "parse_audit_log_filters",
     "parse_days",
+    "validate_days_date_range_exclusive",
 ]
 
 DATE_FORMAT = "%Y-%m-%d"
@@ -38,6 +40,9 @@ DATE_FORMAT_ERROR = "格式错误,应为 YYYY-MM-DD"
 #: days 参数合法区间（与 RecentAuditLogsView 既有 1-365 口径逐字一致，DR-1 单一来源）
 DAYS_MIN = 1
 DAYS_MAX = 365
+
+#: days 与日期范围互斥错误文案（P3-10；审计/操作日志双模块共用，DR-1 单一来源）
+DAYS_EXCLUSIVE_ERROR = "days 与 start_date/end_date 不能同时使用"
 
 #: 操作类型取值 -> 中文标签，用于导出列的 display_map（单一事实来源）
 AUDIT_OPERATION_TYPE_DISPLAY_MAP = dict(AuditLog.OPERATION_TYPE_CHOICES)
@@ -108,6 +113,25 @@ def parse_days(value: str | None, default: int | None) -> int | None:
     return days_int
 
 
+def validate_days_date_range_exclusive(days: str | None, start_date: str | None, end_date: str | None) -> None:
+    """days 与日期范围互斥校验(P3-10;审计/操作日志双模块单一实现,DR-1)。
+
+    days 非空(真值,空串/None 视为未传)且 start_date/end_date 任一非空
+    → 冲突组合,抛 :class:`InvalidAuditLogFilters`(文案 DAYS_EXCLUSIVE_ERROR)。
+    空 days 表示不做 days 时间下界,不构成冲突(与 parse_days default=None 语义一致)。
+
+    Args:
+        days: ``request.query_params.get("days")`` 原始值
+        start_date: ``request.query_params.get("start_date")`` 原始值
+        end_date: ``request.query_params.get("end_date")`` 原始值
+
+    Raises:
+        InvalidAuditLogFilters: days 与日期范围同时提供
+    """
+    if days and (start_date or end_date):
+        raise InvalidAuditLogFilters(DAYS_EXCLUSIVE_ERROR)
+
+
 def _parse_time_range(
     days: str | None, start_date: str | None, end_date: str | None
 ) -> tuple[datetime | None, datetime | None]:
@@ -116,7 +140,11 @@ def _parse_time_range(
     【第4批·步骤5】days 解析收敛 parse_days（default=None：空串=不做 days
     时间下界，与既有 ``if days:`` 假值短路语义一致；越界/非整数由 parse_days
     统一抛错，文案不变）。
+
+    【P3-10】互斥校验前置 validate_days_date_range_exclusive：days 与日期范围
+    同时提供直接拒绝（原实现 days 静默优先、日期范围被忽略）。
     """
+    validate_days_date_range_exclusive(days, start_date, end_date)
     days_int = parse_days(days, default=None)
     if days_int is not None:
         return timezone.now() - timedelta(days=days_int), None

@@ -437,3 +437,20 @@ def test_strptime_parsing_path_covered(db):
     end_time = datetime.strptime("2026-08-30", "%Y-%m-%d")
     assert start_time.year == 2026
     assert end_time > start_time
+
+
+# ==================== P3-10 days 与日期范围互斥 ====================
+
+
+def test_list_days_plus_start_date_400(auditor_client, audit_logs):
+    """【P3-10 行为变更锚】days + start_date → 400 互斥文案（原 days 静默优先 200）。"""
+    response = auditor_client.get("/api/v1/audit-logs/", {"days": "7", "start_date": "2026-01-01"})
+    assert response.status_code == 400
+    assert "days 与 start_date/end_date 不能同时使用" in response.data["message"]
+
+
+def test_list_days_plus_end_date_400(auditor_client, audit_logs):
+    """days + end_date → 400 互斥文案（与 start_date 同口径）。"""
+    response = auditor_client.get("/api/v1/audit-logs/", {"days": "7", "end_date": "2026-01-31"})
+    assert response.status_code == 400
+    assert "days 与 start_date/end_date 不能同时使用" in response.data["message"]

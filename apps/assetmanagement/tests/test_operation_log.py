@@ -16,6 +16,7 @@ from django.db import IntegrityError
 from rest_framework.test import APIClient
 
 from apps.assetmanagement.models import AssetOperationLog
+from apps.assetmanagement.operation_log_filters import InvalidOperationLogFilters, parse_operation_log_filters
 from apps.assetmanagement.services.operation_log_service import OperationLogQueryService
 from core.tests import TEST_PASSWORD
 
@@ -160,3 +161,96 @@ class TestGetByLoggingIdAPI:
 
         assert response.status_code == 404
         assert response.data["code"] == 404
+
+
+# ==================== P3-10 days 上下界与互斥 ====================
+
+
+class TestOperationLogDaysFilter:
+    """P3-10: parse_operation_log_filters days 钳位与互斥（过滤层直断言，无 DB）。
+
+    【行为变更锚】原实现 days 无上界（int(days) 直减 → 超大值 timedelta
+    OverflowError → 500）且 days 与日期范围并用时 days 静默优先（日期范围
+    被忽略）。现收敛 core.audit_log_filters.parse_days（DR-1 单源）+ 互斥
+    前置校验，越界/非整数/并用一律 400 精确文案。
+    """
+
+    @pytest.mark.parametrize("days", ["-1", "0", "366", "1" + "0" * 100])
+    def test_days_out_of_range_raises(self, days):
+        """days 越界（负/零/超上界/超大值）→ InvalidOperationLogFilters 精确文案。"""
+        with pytest.raises(InvalidOperationLogFilters) as exc_info:
+            parse_operation_log_filters({"days": days})
+        assert "days 参数必须在 1-365 之间" in str(exc_info.value)
+
+    def test_days_non_integer_raises(self):
+        """days 非整数 → 'days 参数必须是整数'（parse_days 单源文案）。"""
+        with pytest.raises(InvalidOperationLogFilters) as exc_info:
+            parse_operation_log_filters({"days": "abc"})
+        assert "days 参数必须是整数" in str(exc_info.value)
+
+    def test_days_plus_start_date_raises(self):
+        """days + start_date → 互斥错误（原 days 静默优先 → 400 行为变更）。"""
+        with pytest.raises(InvalidOperationLogFilters) as exc_info:
+            parse_operation_log_filters({"days": "7", "start_date": "2026-01-01"})
+        assert "days 与 start_date/end_date 不能同时使用" in str(exc_info.value)
+
+    def test_days_plus_end_date_raises(self):
+        """days + end_date → 互斥错误。"""
+        with pytest.raises(InvalidOperationLogFilters) as exc_info:
+            parse_operation_log_filters({"days": "7", "end_date": "2026-01-01"})
+        assert "days 与 start_date/end_date 不能同时使用" in str(exc_info.value)
+
+    @pytest.mark.parametrize("days", ["1", "365"])
+    def test_days_valid_produces_start_time_only(self, days):
+        """days=1/365 → 解析成功：start_time 有值、end_time 无（days 模式下界语义）。"""
+        filters = parse_operation_log_filters({"days": days})
+        assert filters.start_time is not None
+        assert filters.end_time is None
+
+    def test_date_range_only_produces_both(self):
+        """仅 start_date/end_date → 解析成功：两端均有值（end_date 含 23:59:59）。"""
+        filters = parse_operation_log_filters({"start_date": "2026-01-01", "end_date": "2026-01-31"})
+        assert filters.start_time is not None
+        assert filters.end_time is not None
+
+    def test_empty_days_no_time_bound(self):
+        """days 空串 → 无时间下界（既有语义保持：不做 days 过滤）。"""
+        filters = parse_operation_log_filters({"days": ""})
+        assert filters.start_time is None
+        assert filters.end_time is None
+
+
+@pytest.mark.django_db
+class TestOperationLogDaysApi:
+    """P3-10: 列表端点 days 互斥/钳位 API 契约（400 响应封套锁定）。"""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, db):
+        """superuser 强制认证（列表权限 IsAuthenticated；无 Employee 收窄不影响 400 断言）。"""
+        from apps.authusermanagement.models import AuthUser
+
+        self.user = AuthUser.objects.create_superuser(auth_username="p310user", password=TEST_PASSWORD)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_api_days_negative_400(self):
+        """days=-1 → 400 精确文案（越界钳位映射直证）。"""
+        resp = self.client.get("/api/v1/assets/operation-logs/", {"days": "-1"})
+        assert resp.status_code == 400
+        assert "days 参数必须在 1-365 之间" in resp.data["message"]
+
+    def test_api_days_plus_start_date_400(self):
+        """days + start_date → 400 互斥文案（行为变更：原 days 静默优先 200）。"""
+        resp = self.client.get("/api/v1/assets/operation-logs/", {"days": "7", "start_date": "2026-01-01"})
+        assert resp.status_code == 400
+        assert "days 与 start_date/end_date 不能同时使用" in resp.data["message"]
+
+    def test_api_days_valid_200(self):
+        """days=1 → 200（happy path：解析通过进入查询，空集亦 200）。"""
+        resp = self.client.get("/api/v1/assets/operation-logs/", {"days": "1"})
+        assert resp.status_code == 200
+
+    def test_api_date_range_only_200(self):
+        """仅 start_date/end_date → 200（日期范围模式不受互斥影响）。"""
+        resp = self.client.get("/api/v1/assets/operation-logs/", {"start_date": "2026-01-01", "end_date": "2026-01-31"})
+        assert resp.status_code == 200

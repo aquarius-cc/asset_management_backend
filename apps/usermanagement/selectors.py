@@ -332,7 +332,7 @@ class DepartmentSelector:
 
     @staticmethod
     def exists_by_code(code: str) -> bool:
-        """部门编码是否已存在(含软删行, 与既有预检语义一致)
+        """部门编码是否已存在(默认管理器已排除软删行; 软删编码可复用, 与条件唯一约束口径一致)
 
         【DR-3】Service 层预检查询收敛至 Selector, 禁止裸 Model.objects.filter。
         """

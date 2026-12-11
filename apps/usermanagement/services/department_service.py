@@ -110,7 +110,9 @@ class DepartmentService:
         Raises:
             ValidationError: 部门编码已存在或层级验证失败
         """
-        # 【BF-139】预检查询收敛 Selector(DR-3), 语义不变(含软删行)
+        # 【BF-139】预检查询收敛 Selector(DR-3), 默认管理器已排除软删行
+        # 【P3-7】exists_by_code 走 Department.objects(SoftDeleteManager), 软删编码
+        # 可复用, 与 unique_department_code_not_deleted 条件唯一约束口径一致。
         if DepartmentSelector.exists_by_code(dept_data["department_code"]):
             raise AppValidationError(
                 detail=f"部门编码 {dept_data['department_code']} 已存在", error_code="DUPLICATE_DEPARTMENT_CODE"

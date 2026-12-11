@@ -248,7 +248,9 @@ SIMPLE_JWT = {
 # =============================================================================
 # =============================================================================
 # 自助注册开关 (AUD-21 批次2)
-# 同时约束双入口: POST /api/v1/auth/register/ 与 POST /api/v1/auth/users/ (create)
+# 仅约束自助注册入口 POST /api/v1/auth/register/；
+# POST /api/v1/auth/users/ (create) 与开关解耦，由认证 + IsSystemAdmin 权限门禁：
+# 匿名 401、已认证非 system_admin 403（BF-126 收口）。
 # base 默认开启(dev/test 存量行为与既有测试零影响); production.py 覆写为默认关闭(fail-closed)
 # =============================================================================
 AUTH_SELF_REGISTRATION_ENABLED = config("AUTH_SELF_REGISTRATION_ENABLED", default=True, cast=bool)

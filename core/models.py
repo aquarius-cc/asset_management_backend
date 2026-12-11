@@ -8,11 +8,20 @@
 - SoftDeleteManager: 自定义管理器,默认过滤已删除记录
 """
 
+import logging
 import uuid
 from typing import Any, ClassVar
 
-from django.db import models
+from django.db import IntegrityError, connection, models, transaction
 from django.utils import timezone
+
+
+logger = logging.getLogger(__name__)
+
+#: recordcode 碰撞最大尝试次数(含首次;P3-9 三重试)。
+#: 仅"插入且未带 update_fields"的 recordcode 唯一约束冲突触发重试;
+#: update_fields 路径(含 delete() 软删)永不重试(不重生成编码)。
+RECORDCODE_MAX_ATTEMPTS = 3
 
 
 def generate_recordcode_with_prefix(prefix: str = "REC") -> str:
@@ -32,6 +41,39 @@ def generate_recordcode_with_prefix(prefix: str = "REC") -> str:
 def generate_recordcode() -> str:
     """向后兼容:生成 REC 前缀的记录编码"""
     return generate_recordcode_with_prefix("REC")
+
+
+def is_recordcode_conflict(exc: IntegrityError, vendor: str) -> bool:
+    """判定 IntegrityError 是否为 recordcode 唯一约束冲突(P3-9 异常链判定)。
+
+    【为何走异常链】Django 包装异常(DatabaseErrorWrapper)只复制 args 并
+    raise ... from exc_value,不转发 sqlstate;原始 psycopg3 异常在 __cause__
+    且 sqlstate=23505(唯一约束违例)。故对 (exc, __cause__, __context__) 链
+    逐层判定,任一节点命中即成立:
+      - 前提: 链上任一节点消息含 "recordcode"(非 recordcode 冲突直接 False);
+      - postgresql: 链上任一节点 sqlstate/pgcode == "23505";
+      - sqlite: 链上任一节点消息含 "UNIQUE constraint failed";
+      - 其他 vendor: 返回 False(无专属错误码可查,保守不重试)。
+
+    Args:
+        exc: 捕获的 IntegrityError
+        vendor: connection.vendor(如 "postgresql"/"sqlite")
+
+    Returns:
+        bool: 是否为 recordcode 唯一约束冲突(可安全重生成重试)
+    """
+    chain = [err for err in (exc, exc.__cause__, exc.__context__) if err is not None]
+
+    if not any("recordcode" in str(err) for err in chain):
+        return False
+
+    if vendor == "postgresql":
+        return any((getattr(err, "sqlstate", None) or getattr(err, "pgcode", None)) == "23505" for err in chain)
+
+    if vendor == "sqlite":
+        return any("UNIQUE constraint failed" in str(err) for err in chain)
+
+    return False
 
 
 class SoftDeleteManager(models.Manager[Any]):
@@ -112,25 +154,39 @@ class BaseModel(TimestampModel):
     def save(self, *args: Any, **kwargs: Any) -> None:
         """
         保存时自动生成 recordcode(如未提供)
-        【健壮性】添加碰撞重试机制:当 recordcode 唯一约束冲突时,
-        重新生成 recordcode 并重试,最多重试 3 次。
+
+        【P3-9】recordcode 碰撞重试机制(最多尝试 3 次,含首次):
+        - update_fields 存在(含 delete() 软删路径)→ 直接保存,不重试、不重生成编码;
+        - 否则每次尝试包 transaction.atomic() savepoint,仅捕获 IntegrityError,
+          经 is_recordcode_conflict 异常链判定为 recordcode 冲突才重生成并重试;
+        - 最后一次仍冲突 → 原样抛出;
+        - 日志仅记 prefix 与 attempt,不记 str(err)(OC-3 防业务值落盘)。
         """
         if not self.recordcode:
             self.recordcode = generate_recordcode_with_prefix(self.RECORDCODE_PREFIX)
-        try:
+
+        # update_fields 路径(含 delete() 软删)永不重试:不重生成 recordcode
+        if kwargs.get("update_fields"):
             super().save(*args, **kwargs)
-        except Exception as e:
-            from django.db import IntegrityError
+            return
 
-            if isinstance(e, IntegrityError) and "recordcode" in str(e) and not kwargs.get("update_fields"):
-                import logging
-
-                logger = logging.getLogger(__name__)
-                logger.warning(f"recordcode 碰撞,重试生成: prefix={self.RECORDCODE_PREFIX}")
+        vendor = connection.vendor
+        for attempt in range(1, RECORDCODE_MAX_ATTEMPTS + 1):
+            try:
+                with transaction.atomic():
+                    super().save(*args, **kwargs)
+                return
+            except IntegrityError as exc:
+                if not is_recordcode_conflict(exc, vendor) or attempt >= RECORDCODE_MAX_ATTEMPTS:
+                    raise
+                # OC-3: 日志仅记 prefix 与 attempt,不记 str(err)(防业务值落盘)
+                logger.warning(
+                    "recordcode 碰撞,重试生成: prefix=%s attempt=%d/%d",
+                    self.RECORDCODE_PREFIX,
+                    attempt,
+                    RECORDCODE_MAX_ATTEMPTS,
+                )
                 self.recordcode = generate_recordcode_with_prefix(self.RECORDCODE_PREFIX)
-                super().save(*args, **kwargs)
-            else:
-                raise
 
     def delete(self, using: Any = None, keep_parents: bool = False) -> None:  # type: ignore[override]
         """

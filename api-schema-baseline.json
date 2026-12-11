@@ -16419,6 +16419,20 @@
                         "nullable": true,
                         "title": "资产申请人工号快照",
                         "description": "申请人工号快照(删除员工后仍可追溯,save 派生)"
+                    },
+                    "asset_entry_person_name_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产入库人姓名快照",
+                        "description": "入库人姓名快照(删除员工后仍可追溯,save 派生)"
+                    },
+                    "asset_entry_person_jobcode_snapshot": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "资产入库人工号快照",
+                        "description": "入库人工号快照(删除员工后仍可追溯,save 派生)"
                     }
                 },
                 "required": [
@@ -16432,6 +16446,8 @@
                     "asset_description",
                     "asset_entry_date",
                     "asset_entry_person",
+                    "asset_entry_person_jobcode_snapshot",
+                    "asset_entry_person_name_snapshot",
                     "asset_manager",
                     "asset_manager_jobcode_snapshot",
                     "asset_manager_name_snapshot",

@@ -379,7 +379,7 @@ class AssetSelector:
 
     @staticmethod
     def referenced_employee_recordcodes(employee_recordcodes: Iterable[str]) -> set[str]:
-        # 【B-20 收敛】员工批量删除守卫统一入口(申请人/保管人两处引用检查收敛于此)
+        # 【B-20 收敛】员工批量删除守卫统一入口(入库人/申请人/保管人三处引用检查收敛于此)
         # 行级隔离豁免:员工删除守卫(全局引用存在性检查, 无部门语义)
         # (AssetSelector 行级约定豁免 #10),不做行级过滤
         # FK to_field="recordcode":values_list 运行时返回 recordcode 字符串;
@@ -396,6 +396,11 @@ class AssetSelector:
         for recordcode in Asset.objects.filter(
             asset_manager_recordcode__in=employee_list, is_deleted=False
         ).values_list("asset_manager_recordcode", flat=True):
+            if recordcode:
+                referenced.add(str(recordcode))
+        for recordcode in Asset.objects.filter(
+            asset_entry_person_recordcode__in=employee_list, is_deleted=False
+        ).values_list("asset_entry_person_recordcode", flat=True):
             if recordcode:
                 referenced.add(str(recordcode))
         return referenced

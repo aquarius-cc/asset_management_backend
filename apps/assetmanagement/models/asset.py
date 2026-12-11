@@ -42,13 +42,13 @@ ASSET_VERSIONED_FIELDS = frozenset(
 
 
 def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) -> list[str]:
-    """[批次2/M2] derive-both 快照派生（Asset.save 的 C901 拆分 helper，语义不变）。
+    """[批次2/M2] derive-all 快照派生（Asset.save 的 C901 拆分 helper，语义不变）。
 
 
 
-    新建/全量写（update_fields is None），或本次命中任一人员 FK → 派生保管人+申请人
+    新建/全量写（update_fields is None），或本次命中任一人员 FK → 派生入库人+保管人+申请人
 
-    两组共 4 列快照（姓名/工号）。返回需并入写回的快照列名（全量写时无 update_fields
+    三组共 6 列快照（姓名/工号）。返回需并入写回的快照列名（全量写时无 update_fields
 
     可并 → 返回空列表，快照列随全量 save 自然落库）。快照空值写 ""（非 None）。
 
@@ -56,7 +56,10 @@ def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) 
 
     if not (
         update_fields is None
-        or any(fk in update_fields for fk in ("asset_manager_recordcode", "asset_applicant_recordcode"))
+        or any(
+            fk in update_fields
+            for fk in ("asset_manager_recordcode", "asset_applicant_recordcode", "asset_entry_person_recordcode")
+        )
     ):
         return []
 
@@ -65,6 +68,7 @@ def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) 
     for fk, prefix in (
         ("asset_manager_recordcode", "asset_manager"),
         ("asset_applicant_recordcode", "asset_applicant"),
+        ("asset_entry_person_recordcode", "asset_entry_person"),
     ):
         emp = getattr(asset, fk)
 
@@ -79,7 +83,7 @@ def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) 
 
 
 def _merge_writeback_fields(update_fields: list[str], synced: list[str], bump_version: bool) -> list[str]:
-    """[批次2/M2] update_fields 一次性合并写回（version 只追加一次 + 4 快照列，去重）。"""
+    """[批次2/M2] update_fields 一次性合并写回（version 只追加一次 + 6 快照列，去重）。"""
 
     merged = list(update_fields)
 
@@ -270,11 +274,11 @@ class Asset(BaseModel):
         blank=True,
         help_text="资产保管人的工号(通过 recordcode 关联)",
     )
-    # [批次2/M2] 人员快照列（derive-both：保管人/申请人 × 姓名/工号共 4 列）——
+    # [批次2/M2] 人员快照列（derive-all：入库人/保管人/申请人 × 姓名/工号共 6 列）——
     # SET_NULL 删除员工会静默清空 FK、责任人追溯丢失；快照在 Asset.save() 单点派生
-    # （命中任一人员 FK 即派生两组共 4 列），保留删除时刻的姓名/工号快照。
+    # （命中任一人员 FK 即派生三组共 6 列），保留删除时刻的姓名/工号快照。
     # editable=False（写入只经 save 派生，不入序列化器写字段面）；null=True 兼容存量行
-    # （迁移 0026 backfill 前为 NULL）；刻意不入 ASSET_VERSIONED_FIELDS（快照非业务写字段）。
+    # （迁移 0026/0027 backfill 前为 NULL）；刻意不入 ASSET_VERSIONED_FIELDS（快照非业务写字段）。
     asset_manager_name_snapshot = models.CharField(
         max_length=100,
         verbose_name="资产保管人姓名快照",
@@ -306,6 +310,22 @@ class Asset(BaseModel):
         blank=True,
         editable=False,
         help_text="申请人工号快照(删除员工后仍可追溯,save 派生)",
+    )
+    asset_entry_person_name_snapshot = models.CharField(
+        max_length=100,
+        verbose_name="资产入库人姓名快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="入库人姓名快照(删除员工后仍可追溯,save 派生)",
+    )
+    asset_entry_person_jobcode_snapshot = models.CharField(
+        max_length=20,
+        verbose_name="资产入库人工号快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="入库人工号快照(删除员工后仍可追溯,save 派生)",
     )
     asset_using_location = models.CharField(
         max_length=100, verbose_name="资产使用地点", blank=True, null=True, help_text="资产使用的地点"
@@ -396,14 +416,14 @@ class Asset(BaseModel):
 
         调用方约定: update_fields 以关键字参数传入(全仓既有调用点均如此)。
 
-        [批次2/M2] derive-both 快照派生:新建/全量写,或本次命中任一人员 FK → 派生保管人+
-        申请人两组共 4 列快照(姓名/工号)。原 update_fields 只读用于 version 判定;快照列与
+        [批次2/M2] derive-all 快照派生:新建/全量写,或本次命中任一人员 FK → 派生入库人+
+        保管人+申请人三组共 6 列快照(姓名/工号)。原 update_fields 只读用于 version 判定;快照列与
         version 合并进最终一次写回的 update_fields(version 只追加一次)。快照空值写 ""(非 None)。
         """
         update_fields = kwargs.get("update_fields")  # 先保存原始写字段集(只读用于判定)
 
-        # 1) [批次2/M2] derive-both 快照派生(拆分 helper 降 C901 复杂度,语义不变):
-        # 新建/全量写,或命中任一人员 FK → 派生保管人+申请人两组共 4 列
+        # 1) [批次2/M2] derive-all 快照派生(拆分 helper 降 C901 复杂度,语义不变):
+        # 新建/全量写,或命中任一人员 FK → 派生入库人+保管人+申请人三组共 6 列
         synced = _derive_employee_snapshots(self, update_fields)
 
         # 2) version 判定:仍用原始 update_fields(四分支等价)
@@ -414,7 +434,7 @@ class Asset(BaseModel):
             elif ASSET_VERSIONED_FIELDS.intersection(update_fields):
                 bump_version = True
 
-        # 3) 一次性合并写回(拆分 helper:version 只追加一次 + 4 快照列,去重)
+        # 3) 一次性合并写回(拆分 helper:version 只追加一次 + 6 快照列,去重)
         if update_fields is not None and (synced or bump_version):
             kwargs["update_fields"] = _merge_writeback_fields(update_fields, synced, bump_version)
 

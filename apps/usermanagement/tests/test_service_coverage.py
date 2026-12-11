@@ -361,6 +361,37 @@ class TestEmployeeStatusAndBatch:
         assert result["fail_count"] == 1
         assert result["fail_items"][0]["error_code"] == "HAS_RELATED_ASSETS"
 
+    def test_batch_delete_employee_has_related_assets_as_entry_person(self, department):
+        employee = Employee.objects.create(
+            employee_jobcode="BD013",
+            employee_name="入库资产员工",
+            employee_department=department,
+            employee_phone="13710001403",
+        )
+        storage = Storage.objects.create(
+            storage_code="BD-S003",
+            storage_name="批量删除仓库三",
+            storage_address="测试地址",
+            storage_location="测试位置",
+            storage_capacity=100,
+        )
+        asset_type = AssetType.objects.create(type_code="BD-AT03", type_name="测试类型三")
+        Asset.objects.create(
+            asset_code="BD-A003",
+            asset_name="入库关联资产",
+            asset_purchase_price=1000,
+            asset_purchase_date=date(2024, 1, 1),
+            asset_entry_date=date(2024, 1, 15),
+            asset_type_recordcode=asset_type,
+            asset_storage_recordcode=storage,
+            asset_entry_person_recordcode=employee,
+        )
+
+        result = EmployeeService.batch_delete_employee(["BD013"])
+
+        assert result["fail_count"] == 1
+        assert result["fail_items"][0]["error_code"] == "HAS_RELATED_ASSETS"
+
     def test_batch_delete_employee_internal_error(self, department, monkeypatch):
         Employee.objects.create(
             employee_jobcode="BD021",
@@ -457,6 +488,38 @@ class TestDeleteEmployeeService:
 
         assert exc_info.value.error_code == "HAS_RELATED_ASSETS"
         assert Employee.objects.get(employee_jobcode="SD002").is_deleted is False
+
+    def test_single_delete_blocked_as_entry_person(self, department):
+        employee = Employee.objects.create(
+            employee_jobcode="SD004",
+            employee_name="单删入库人",
+            employee_department=department,
+            employee_phone="13720001004",
+        )
+        storage = Storage.objects.create(
+            storage_code="SD-S004",
+            storage_name="单删仓库四",
+            storage_address="测试地址",
+            storage_location="测试位置",
+            storage_capacity=100,
+        )
+        asset_type = AssetType.objects.create(type_code="SD-AT04", type_name="单删类型四")
+        Asset.objects.create(
+            asset_code="SD-A004",
+            asset_name="单删入库资产",
+            asset_purchase_price=1000,
+            asset_purchase_date=date(2024, 1, 1),
+            asset_entry_date=date(2024, 1, 15),
+            asset_type_recordcode=asset_type,
+            asset_storage_recordcode=storage,
+            asset_entry_person_recordcode=employee,
+        )
+
+        with pytest.raises(AppValidationError) as exc_info:
+            EmployeeService.delete_employee("SD004")
+
+        assert exc_info.value.error_code == "HAS_RELATED_ASSETS"
+        assert Employee.objects.get(employee_jobcode="SD004").is_deleted is False
 
     def test_single_delete_success_without_assets(self, department):
         Employee.objects.create(

@@ -452,10 +452,10 @@ class TestCreateAssetIntegrityFallback:
 
 @pytest.mark.django_db
 class TestAssetEmployeeSnapshots:
-    """[批次2/M2] 人员快照列 derive-both 派生（SET_NULL 删除员工的责任人追溯兜底）。
+    """[批次2/M2] 人员快照列 derive-all 派生（SET_NULL 删除员工的责任人追溯兜底）。
 
-    锁定决策：快照在 Asset.save() 单点派生（derive-both：命中任一人员 FK 即派生保管人+
-    申请人两组共 4 列）；快照列不入 ASSET_VERSIONED_FIELDS；version 单次追加。
+    锁定决策：快照在 Asset.save() 单点派生（derive-all：命中任一人员 FK 即派生入库人+
+    保管人+申请人三组共 6 列）；快照列不入 ASSET_VERSIONED_FIELDS；version 单次追加。
     """
 
     def _make_employee(self, jobcode: str, name: str, department) -> Employee:
@@ -466,8 +466,8 @@ class TestAssetEmployeeSnapshots:
             employee_phone=f"137{abs(hash(jobcode)) % 10**8:08d}",
         )
 
-    def test_update_name_and_manager_derives_four_snapshots(self, asset, admin_auth_user, department):
-        """同时改资产名+保管人 → 4 列落库、姓名/工号与当前 FK 一致、version 恰好 +1"""
+    def test_update_name_and_manager_derives_six_snapshots(self, asset, user, admin_auth_user, department):
+        """同时改资产名+保管人 → 6 列落库、姓名/工号与当前 FK 一致、version 恰好 +1"""
         manager = self._make_employee("SN-MGR", "保管人甲", department)
         applicant = self._make_employee("SN-APL", "申请人乙", department)
         asset.asset_applicant_recordcode = applicant
@@ -484,9 +484,12 @@ class TestAssetEmployeeSnapshots:
         # 保管人侧快照 = 当前 FK
         assert asset.asset_manager_name_snapshot == "保管人甲"
         assert asset.asset_manager_jobcode_snapshot == "SN-MGR"
-        # 申请人侧快照（derive-both：未显式改也随当前 FK 派生）
+        # 申请人侧快照（derive-all：未显式改也随当前 FK 派生）
         assert asset.asset_applicant_name_snapshot == "申请人乙"
         assert asset.asset_applicant_jobcode_snapshot == "SN-APL"
+        # 入库人侧快照（derive-all：asset fixture 挂 entry_person=user → 随当前 FK 派生）
+        assert asset.asset_entry_person_name_snapshot == user.employee_name
+        assert asset.asset_entry_person_jobcode_snapshot == user.employee_jobcode
         # version 恰好 +1（快照列不额外 bump）
         assert asset.version == before_version + 1
 
@@ -511,7 +514,7 @@ class TestAssetEmployeeSnapshots:
         assert asset.asset_applicant_name_snapshot == "申请人丁"
 
     def test_derive_both_refreshes_untouched_side_on_rename(self, asset, admin_auth_user, department):
-        """derive-both 显式锁定：申请人员工改名后再改保管人 → 申请人快照刷新为最新姓名"""
+        """derive-all（三组联动）显式锁定：申请人员工改名后再改保管人 → 申请人快照刷新为最新姓名"""
         manager = self._make_employee("SN3-MGR", "保管人戊", department)
         applicant = self._make_employee("SN3-APL", "申请人旧名", department)
         asset.asset_applicant_recordcode = applicant
@@ -528,15 +531,16 @@ class TestAssetEmployeeSnapshots:
         )
         asset.refresh_from_db()
 
-        # derive-both：改保管人触发两组派生 → 申请人侧刷新为最新姓名
+        # derive-all：改保管人触发三组派生 → 申请人侧刷新为最新姓名
         assert asset.asset_applicant_name_snapshot == "申请人新名"
         assert asset.asset_applicant_jobcode_snapshot == "SN3-APL"
         assert asset.asset_manager_name_snapshot == "保管人戊"
 
     def test_null_fk_snapshots_are_empty_string(self, asset, admin_auth_user, department):
-        """FK=None → 4 列均为 ""（非 None）——快照空值写空串口径"""
+        """FK=None → 6 列均为 ""（非 None）——快照空值写空串口径"""
         asset.asset_manager_recordcode = None
         asset.asset_applicant_recordcode = None
+        asset.asset_entry_person_recordcode = None
         asset.save()  # 全量写 → 派生（FK 空 → 空串）
         asset.refresh_from_db()
 
@@ -544,6 +548,8 @@ class TestAssetEmployeeSnapshots:
         assert asset.asset_manager_jobcode_snapshot == ""
         assert asset.asset_applicant_name_snapshot == ""
         assert asset.asset_applicant_jobcode_snapshot == ""
+        assert asset.asset_entry_person_name_snapshot == ""
+        assert asset.asset_entry_person_jobcode_snapshot == ""
 
     def test_update_without_person_fk_does_not_derive(self, asset, admin_auth_user, department):
         """纯业务字段改（未命中人员 FK、非全量写）→ 快照列不派生、不追加 update_fields"""
@@ -563,8 +569,8 @@ class TestAssetEmployeeSnapshots:
         assert asset.asset_manager_name_snapshot == snapshot_before
 
     def test_change_outasset_employee_derives_snapshots(self, asset, user, admin_auth_user, department):
-        """change_outasset_employee 人员 FK 写路径 → 4 列快照派生（save update_fields
-        命中 asset_applicant/manager_recordcode → derive-both；对齐 :478 既有写字段集）"""
+        """change_outasset_employee 人员 FK 写路径 → 6 列快照派生（save update_fields
+        命中 asset_applicant/manager_recordcode → derive-all；对齐 :478 既有写字段集）"""
         manager = self._make_employee("SN6-MGR", "保管人庚", department)
         applicant = self._make_employee("SN6-APL", "申请人辛", department)
 
@@ -579,8 +585,32 @@ class TestAssetEmployeeSnapshots:
         # 申请人侧快照 = change_outasset_employee 写入的 FK
         assert asset.asset_applicant_name_snapshot == "申请人辛"
         assert asset.asset_applicant_jobcode_snapshot == "SN6-APL"
-        # 保管人侧快照（derive-both：两 FK 同次 save 命中 → 两组共 4 列派生）
+        # 保管人侧快照（derive-all：两 FK 同次 save 命中 → 三组共 6 列派生）
         assert asset.asset_manager_name_snapshot == "保管人庚"
         assert asset.asset_manager_jobcode_snapshot == "SN6-MGR"
         # 归属变更命中版本集 → version 自增（:477 既有语义保持）
         assert asset.version == 2  # 初始 1 → change_outasset_employee +1
+
+    def test_update_entry_person_recordcode_derives_six_snapshots(self, asset, department):
+        """改入库人 FK（update_fields 定向命中 entry_person）→ derive-all 重派生三组共 6 列"""
+        manager = self._make_employee("SN-EP-MGR", "保管人壬", department)
+        applicant = self._make_employee("SN-EP-APL", "申请人癸", department)
+        entry = self._make_employee("SN-EP", "入库人己", department)
+        asset.asset_manager_recordcode = manager
+        asset.asset_applicant_recordcode = applicant
+        asset.save()  # 全量写建立三 FK + 基线派生
+        asset.refresh_from_db()
+
+        # 仅改入库人 FK（update_fields 定向命中 entry_person）→ derive-all 重派生全部三组
+        asset.asset_entry_person_recordcode = entry
+        asset.save(update_fields=["asset_entry_person_recordcode"])
+        asset.refresh_from_db()
+
+        # 入库人侧快照 = 新 FK
+        assert asset.asset_entry_person_name_snapshot == "入库人己"
+        assert asset.asset_entry_person_jobcode_snapshot == "SN-EP"
+        # derive-all：保管人/申请人侧亦随当前 FK 派生（三组共 6 列）
+        assert asset.asset_manager_name_snapshot == "保管人壬"
+        assert asset.asset_manager_jobcode_snapshot == "SN-EP-MGR"
+        assert asset.asset_applicant_name_snapshot == "申请人癸"
+        assert asset.asset_applicant_jobcode_snapshot == "SN-EP-APL"

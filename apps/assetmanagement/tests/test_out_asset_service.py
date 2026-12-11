@@ -328,7 +328,7 @@ class TestCancelOutAssetService:
         assert asset.asset_using_location == "原地点"
 
     # [批次2/M2] 取消出库恢复的人员快照断言：出库时派生 employee 快照 → 取消出库按
-    # original_* 恢复 user → _restore_asset_fields save 命中人员 FK → derive-both 重派生。
+    # original_* 恢复 user → _restore_asset_fields save 命中人员 FK → derive-all 重派生。
     def test_cancel_restores_employee_snapshots(self, storage, asset_type, user, employee, full_scope_user):
         asset = _make_asset(
             storage,
@@ -359,7 +359,7 @@ class TestCancelOutAssetService:
         )
         assert result["success_count"] == 1
 
-        # 取消出库：恢复 original_*（user）→ derive-both 重派生快照为 user
+        # 取消出库：恢复 original_*（user）→ derive-all 重派生快照为 user
         asset.refresh_from_db()
         assert asset.asset_applicant_recordcode == user
         assert asset.asset_manager_recordcode == user

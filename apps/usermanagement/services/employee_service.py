@@ -373,7 +373,7 @@ class EmployeeService:
 
     @staticmethod
     def _ensure_no_related_assets(recordcodes: list[str], related: set[str] | None = None) -> None:
-        """员工作为申请人/保管人被资产引用时禁止删除（DR-1；批量可注入预计算结果）。
+        """员工作为入库人/申请人/保管人被资产引用时禁止删除（DR-1；批量可注入预计算结果）。
 
         [批次2/M2] 单删对齐批量守卫——旧单删（view destroy 直走 perform_destroy）无此拦截，
         资产 asset_manager/applicant_recordcode 被 SET_NULL 静默清空、责任人追溯丢失。
@@ -420,7 +420,7 @@ class EmployeeService:
 
         前置校验:
         - 员工必须存在
-        - 员工不存在关联资产记录(作为申请人/保管人)
+        - 员工不存在关联资产记录(作为入库人/申请人/保管人)
         """
         from apps.assetmanagement.selectors import AssetSelector
 

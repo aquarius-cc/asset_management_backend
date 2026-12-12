@@ -52,7 +52,7 @@ ERROR_COUNT = Counter(
 # 渠道: asset_operation_log(AuditLogger._safe_log) / generic_audit_log(GenericAuditService)
 #      / unregistered_adapter(UnregisteredAssetAuditAdapter 自吞点)
 #      / unregistered_safe_call(unregisteredasset._safe_call_audit 外层调度失败点, M-08 阶段 A;
-#        内层已计数场景异常到不了外层, 单次失败只计一处)
+#        内层已计数场景异常到不了外层, 单次失败只计一处; BF-227 起收编 record_audit_failure 单源)
 #      / asset_audit_decorator(audit_operation 装饰器调度失败, 批次2 M-01; 与 asset_operation_log 互斥)
 #      / generic_audit_dispatch(safe_audit_call 调度层失败, auth+usermanagement 共用, 批次2 M-02;
 #        与 generic_audit_log 互斥——写库异常在 _write_audit 内已吞并计数, 外层仅接闭包外异常)

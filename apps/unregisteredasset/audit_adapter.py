@@ -30,18 +30,13 @@
     UnregisteredAssetAuditAdapter.log_delete(unregistered, operator_jobcode)
 """
 
-import logging
 from typing import TYPE_CHECKING, Any  # 【P1-34 修复】添加 TYPE_CHECKING 导入
 
-from core.error_reporting import capture_exception_safe, exception_type
-from core.metrics import AUDIT_WRITE_FAILED
+from core.audit_failure import record_audit_failure
 
 
 if TYPE_CHECKING:
     from apps.unregisteredasset.models import UnregisteredAsset
-
-# 获取日志记录器
-logger = logging.getLogger(__name__)
 
 
 class UnregisteredAssetAuditAdapter:
@@ -108,12 +103,14 @@ class UnregisteredAssetAuditAdapter:
                 },
             )
         except Exception as e:
-            # 【M-19】真实活吞点: 计入指标供告警, 容错契约不变
-            AUDIT_WRITE_FAILED.labels(channel="unregistered_adapter").inc()
-            # 记录日志异常,不影响主流程
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("记录未登记资产创建日志失败(exception_type=%s)", exception_type(e))
+            # 【M-19 + BF-227】真实活吞点收口 record_audit_failure 单源: 计数+脱敏日志+Sentry, 容错契约不变
+            record_audit_failure(
+                channel="unregistered_adapter",
+                context="unregistered_adapter",
+                exc=e,
+                message="记录未登记资产创建日志失败",
+                capture=True,
+            )
 
     @staticmethod
     def log_update(
@@ -157,11 +154,14 @@ class UnregisteredAssetAuditAdapter:
                 after_data=after_data,
             )
         except Exception as e:
-            # 【M-19】真实活吞点: 计入指标供告警, 容错契约不变
-            AUDIT_WRITE_FAILED.labels(channel="unregistered_adapter").inc()
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("记录未登记资产更新日志失败(exception_type=%s)", exception_type(e))
+            # 【M-19 + BF-227】真实活吞点收口 record_audit_failure 单源: 计数+脱敏日志+Sentry, 容错契约不变
+            record_audit_failure(
+                channel="unregistered_adapter",
+                context="unregistered_adapter",
+                exc=e,
+                message="记录未登记资产更新日志失败",
+                capture=True,
+            )
 
     @staticmethod
     def log_approve(
@@ -216,11 +216,14 @@ class UnregisteredAssetAuditAdapter:
                 },
             )
         except Exception as e:
-            # 【M-19】真实活吞点: 计入指标供告警, 容错契约不变
-            AUDIT_WRITE_FAILED.labels(channel="unregistered_adapter").inc()
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("记录未登记资产审批日志失败(exception_type=%s)", exception_type(e))
+            # 【M-19 + BF-227】真实活吞点收口 record_audit_failure 单源: 计数+脱敏日志+Sentry, 容错契约不变
+            record_audit_failure(
+                channel="unregistered_adapter",
+                context="unregistered_adapter",
+                exc=e,
+                message="记录未登记资产审批日志失败",
+                capture=True,
+            )
 
     @staticmethod
     def log_delete(unregistered: "UnregisteredAsset", operator_jobcode: str, operator_name: str | None = None) -> None:
@@ -254,8 +257,11 @@ class UnregisteredAssetAuditAdapter:
                 },
             )
         except Exception as e:
-            # 【M-19】真实活吞点: 计入指标供告警, 容错契约不变
-            AUDIT_WRITE_FAILED.labels(channel="unregistered_adapter").inc()
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("记录未登记资产删除日志失败(exception_type=%s)", exception_type(e))
+            # 【M-19 + BF-227】真实活吞点收口 record_audit_failure 单源: 计数+脱敏日志+Sentry, 容错契约不变
+            record_audit_failure(
+                channel="unregistered_adapter",
+                context="unregistered_adapter",
+                exc=e,
+                message="记录未登记资产删除日志失败",
+                capture=True,
+            )

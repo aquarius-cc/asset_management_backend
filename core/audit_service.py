@@ -4,19 +4,14 @@
 提供非资产操作的审计日志记录功能(部门、员工、用户、未登记资产等)。
 """
 
-import logging
 from typing import Any
 
 from django.db import transaction
 
+from core.audit_failure import record_audit_failure
 from core.audit_sanitizer import mask_sensitive_snapshot
-from core.error_reporting import capture_exception_safe, log_channel_failure
-from core.metrics import AUDIT_WRITE_FAILED
 from core.models_audit import AuditLog
 from core.request_context import get_current_ip
-
-
-logger = logging.getLogger(__name__)
 
 
 class GenericAuditService:
@@ -66,11 +61,14 @@ class GenericAuditService:
                     ip_address=ip_address or get_current_ip(),
                 )
             except Exception as e:
-                # 【M-19】合规事件计数 + error 留痕，不上抛
-                # 【A5/OC-3】走审计失败日志唯一出口（去 exc_info/str(e)）；堆栈由 Sentry 捕获
-                AUDIT_WRITE_FAILED.labels(channel="generic_audit_log").inc()
-                capture_exception_safe(e)
-                log_channel_failure(logger, "generic_audit_log", e, message="通用审计日志记录失败")
+                # 【M-19 + BF-227】合规事件收口 record_audit_failure 单源，不上抛；堆栈由 Sentry 捕获
+                record_audit_failure(
+                    channel="generic_audit_log",
+                    context="generic_audit_log",
+                    exc=e,
+                    message="通用审计日志记录失败",
+                    capture=True,
+                )
 
         transaction.on_commit(_write_audit, robust=True)
         return None

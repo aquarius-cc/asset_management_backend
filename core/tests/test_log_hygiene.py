@@ -173,6 +173,75 @@ def test_message_leak_sites_match_allowlist() -> None:
     assert sum(sites.values()) == sum(EXC_MSG_ALLOWLIST.values())
 
 
+# ── DR-1 单源防回潮护栏（BF-227）────────────────────────────────────────────
+
+
+_INCSHUN_REL = "core/audit_failure.py"  # 单源本体: 合法 .inc() 所在, 排除
+
+
+def _has_audit_inc_chain(node: ast.AST) -> bool:
+    """匹配 AUDIT_WRITE_FAILED.labels(...).inc() 的 Attribute 链(不解析符号来源)。"""
+    if not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "inc"
+        and isinstance(node.func.value, ast.Call)
+        and isinstance(node.func.value.func, ast.Attribute)
+        and node.func.value.func.attr == "labels"
+    ):
+        return False
+    base = node.func.value.func.value
+    return isinstance(base, ast.Name) and base.id == "AUDIT_WRITE_FAILED"
+
+
+def _collect_inline_audit_incs(root: Path | None = None) -> dict[str, int]:
+    """DR-1 结构门: AUDIT_WRITE_FAILED 内联 .inc() 的文件 → 计数(audit_failure.py 单源本体外应为空)。"""
+    root = root or _BACKEND_ROOT
+    sites: dict[str, int] = {}
+    for py in root.rglob("*.py"):
+        rel = py.relative_to(root).as_posix()
+        if rel == _INCSHUN_REL or _should_skip(rel):
+            continue
+        tree = ast.parse(py.read_text(encoding="utf-8-sig"), filename=rel)
+        hits = sum(1 for n in ast.walk(tree) if _has_audit_inc_chain(n))
+        if hits:
+            sites[rel] = hits
+    return sites
+
+
+def test_no_inline_audit_inc_outside_single_source() -> None:
+    """DR-1 防回潮(BF-227): 内联计数只允许存在于 core/audit_failure.py 单源本体。"""
+    assert not _collect_inline_audit_incs(), (
+        "DR-1 违规: AUDIT_WRITE_FAILED 内联 .inc() 出现在单源外, 须走 record_audit_failure() 收口"
+    )
+
+
+def test_inline_inc_guard_green_fixture(tmp_path) -> None:
+    """夹具 C-绿(BF-227): 单源本体 core/audit_failure.py 内合法 .inc() 不判红(防误红)。"""
+    _write(
+        tmp_path,
+        "core/audit_failure.py",
+        "from core.metrics import AUDIT_WRITE_FAILED\n\n\n"
+        "def record(*, channel, exc):\n"
+        "    AUDIT_WRITE_FAILED.labels(channel=channel).inc()\n",
+    )
+    assert _collect_inline_audit_incs(tmp_path) == {}
+
+
+def test_inline_inc_guard_red_fixture(tmp_path) -> None:
+    """夹具 C-红(BF-227): 其它文件同类内联 .inc() 判红(防漏检); 排除目录不漏检。"""
+    _write(
+        tmp_path,
+        "apps/x/service.py",
+        "from core.metrics import AUDIT_WRITE_FAILED\n\n\n"
+        "def f(*, channel):\n"
+        "    AUDIT_WRITE_FAILED.labels(channel=channel).inc()\n",
+    )
+    for excluded in ("tests", "migrations", "docs"):
+        _write(tmp_path, f"{excluded}/x.py", "AUDIT_WRITE_FAILED.labels(channel='c').inc()\n")
+    assert _collect_inline_audit_incs(tmp_path) == {"apps/x/service.py": 1}
+
+
 # ── scanner 自测（§7.4 夹具，固化形态判定与排除规则）─────────────────────────
 
 
@@ -247,7 +316,7 @@ class TestAuditSafeLogBehavior:
 
         counter = AUDIT_WRITE_FAILED.labels(channel="asset_operation_log")
         with (
-            mock.patch("apps.assetmanagement.audit.capture_exception_safe") as spy,
+            mock.patch("core.audit_failure.capture_exception_safe") as spy,
             caplog.at_level(logging.ERROR),
         ):
             before = counter._value.get()
@@ -268,7 +337,7 @@ class TestAuditSafeLogBehavior:
         from apps.assetmanagement.audit import AuditLogger
 
         with (
-            mock.patch("apps.assetmanagement.audit.capture_exception_safe") as spy,
+            mock.patch("core.audit_failure.capture_exception_safe") as spy,
             caplog.at_level(logging.ERROR),
         ):
             with pytest.raises(RuntimeError, match="db down"):
@@ -295,7 +364,7 @@ class TestGenericAuditServiceFailureBehavior:
                 "core.audit_service.AuditLog.objects.create",
                 side_effect=RuntimeError("db down"),
             ),
-            mock.patch("core.audit_service.capture_exception_safe") as spy,
+            mock.patch("core.audit_failure.capture_exception_safe") as spy,
             TestCase.captureOnCommitCallbacks(execute=True),
             transaction.atomic(),
             caplog.at_level(logging.ERROR),
@@ -311,3 +380,26 @@ class TestGenericAuditServiceFailureBehavior:
         assert record.exc_info is None
         assert "db down" not in record.getMessage()
         assert "exception_type=RuntimeError" in record.getMessage()
+
+
+class TestAuditContextExitNoLeak:
+    """AuditContext.__exit__ 异常路径零泄露（BF-227 补 D-14 :81 空档，对齐 test_health_ready 范式）"""
+
+    def test_exit_exception_warning_only_type_no_secret(self, caplog: pytest.LogCaptureFixture) -> None:
+        import apps.assetmanagement.services  # noqa: F401  先触发包初始化，避免 audit↔services 循环导入
+        from apps.assetmanagement.audit import AuditContext
+
+        secret_fixture = "redis://:s3cr3t@redis:6379/0 postgresql://u:p@db:5432/prod"
+        exc = RuntimeError(secret_fixture)
+        with caplog.at_level(logging.WARNING, logger="apps.assetmanagement.audit"):
+            with pytest.raises(RuntimeError):
+                with AuditContext("update", asset_code="A001", operator_jobcode="E001"):
+                    raise exc
+        records = [r for r in caplog.records if r.name == "apps.assetmanagement.audit" and r.levelno == logging.WARNING]
+        assert len(records) == 1
+        record = records[0]
+        assert record.exc_info is None
+        msg = record.getMessage()
+        assert "exception_type=RuntimeError" in msg
+        for leak in ("s3cr3t", "u:p", "redis:6379", "db:5432", secret_fixture):
+            assert leak not in msg

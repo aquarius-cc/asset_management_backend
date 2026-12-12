@@ -31,8 +31,7 @@ from django.utils import timezone
 
 from apps.assetmanagement.models.operation_log import AssetOperationLog
 from core.audit_failure import record_audit_failure
-from core.error_reporting import capture_exception_safe, exception_type
-from core.metrics import AUDIT_WRITE_FAILED
+from core.error_reporting import exception_type
 from core.request_context import get_current_ip
 
 
@@ -117,11 +116,14 @@ class AuditLogger:
             log_func(*args, **kwargs)
             return True
         except Exception as e:
-            AUDIT_WRITE_FAILED.labels(channel="asset_operation_log").inc()
-            # 【A5/OC-3】吞异常路径堆栈走 Sentry 唯一出口；strict 上抛由全局出口捕获，不重复上报
-            if not strict:
-                capture_exception_safe(e)
-            logger.error("日志记录失败(exception_type=%s)", exception_type(e))
+            # 【A5/OC-3 + BF-227】收口 record_audit_failure 单源; strict 上抛由全局出口捕获, capture=False 不双报
+            record_audit_failure(
+                channel="asset_operation_log",
+                context="asset_operation_log",
+                exc=e,
+                message="日志记录失败",
+                capture=not strict,
+            )
             if strict:
                 raise
             return False

@@ -19,8 +19,9 @@ from unittest.mock import patch
 import pytest
 from django.db import IntegrityError
 
+from apps.assetmanagement.models.recycle_asset import RecycleAsset
 from apps.usermanagement.models import Employee
-from core.models import RECORDCODE_MAX_ATTEMPTS, is_recordcode_conflict
+from core.models import RECORDCODE_MAX_ATTEMPTS, BaseModel, is_recordcode_conflict
 
 
 def _make_employee(**overrides) -> Employee:
@@ -173,3 +174,29 @@ class TestRecordcodeRetrySavePath:
         fresh = Employee.all_objects.get(employee_jobcode="P39-DEL")
         assert fresh.is_deleted is True
         assert fresh.recordcode == original_recordcode
+
+
+# ==================== S2 继承路径静态守卫（R2，零 fixture） ====================
+
+
+class TestRecycleAssetInheritsBaseModelSave:
+    """R2 轻量静态守卫：RecycleAsset 继承 BaseModel.save 的 recordcode 重试路径（DR-1）。
+
+    真实 3 连撞需 Asset+OutAsset fixture（定义在 apps/assetmanagement/tests/conftest.py，
+    core/tests 取不到），故用零成本静态守卫覆盖同一不变量：
+    - 继承关系在场（BaseModel 子类）；
+    - save 未被覆写（继承路径单一来源，重试逻辑对 RecycleAsset 天然生效）；
+    - 前缀正确（RECYCLE，BaseModel.save 以 self.RECORDCODE_PREFIX 生成）。
+    """
+
+    def test_recycle_asset_is_basemodel_subclass(self):
+        """RecycleAsset 是 BaseModel 子类 → 继承 save() 重试路径。"""
+        assert issubclass(RecycleAsset, BaseModel)
+
+    def test_recycle_asset_does_not_override_save(self):
+        """RecycleAsset 未覆写 save → 与 BaseModel.save 同一函数对象（DR-1 单源）。"""
+        assert RecycleAsset.save is BaseModel.save
+
+    def test_recycle_asset_recordcode_prefix_is_recycle(self):
+        """前缀为 RECYCLE → BaseModel.save 生成 RECYCLE-* 编码，冲突判定走同一路径。"""
+        assert RecycleAsset.RECORDCODE_PREFIX == "RECYCLE"

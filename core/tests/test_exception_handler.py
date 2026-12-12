@@ -3,6 +3,7 @@
 覆盖 custom_exception_handler 对各类异常的统一响应格式。
 """
 
+from django.db import IntegrityError
 from django.http import Http404
 from rest_framework import status
 
@@ -117,6 +118,21 @@ def test_permission_error_returns_403():
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.data["code"] == 403
+
+
+def test_integrity_error_returns_400_with_keyword_message():
+    """【R5/§5.2】IntegrityError 唯一约束冲突返回 400 + 可读文案（错误码归位锚）
+
+    ResponseWrapperMixin 五方法已将 PermissionError/IntegrityError 裸 raise 至全局
+    handler（不再本地吞为 500），本例锁定全局 handler 对唯一约束冲突的 400 映射，
+    与 mixin 侧放行断言（test_response_wrapper_mixin）互补。
+    """
+    response = _call_handler(IntegrityError("duplicate key value violates unique constraint am_asset_key"))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["code"] == 400
+    assert response.data["message"] == "数据已存在,请勿重复提交"
+    assert response.data["data"] == {}
 
 
 def test_unknown_exception_returns_500_with_generic_message():

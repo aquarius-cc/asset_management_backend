@@ -7,8 +7,6 @@
 - 所有分页响应均通过 success_response 包装,确保统一格式
 """
 
-# from rest_framework.utils.urls import replace_query_param
-
 from typing import Any
 
 from rest_framework.pagination import PageNumberPagination
@@ -46,15 +44,8 @@ class CustomPageNumberPagination(PageNumberPagination):
         """
         # 【修复】无分页参数时默认返回第一页,而非全部数据
         # 防止大数据量下内存溢出和响应超时
-        page_param = request.query_params.get(self.page_query_param)
-        page_size_param = request.query_params.get(self.page_size_query_param)
-
-        # 【P2-28 修复】使用 DRF 的 replace_query_param 替代直接修改 _request.GET
-        # 避免依赖 Django 内部实现,兼容 ASGI/异步视图
-        if not page_param and not page_size_param:
-            from rest_framework.utils.urls import replace_query_param
-
-            request._full_path = replace_query_param(request._request.get_full_path(), self.page_query_param, "1")
+        request.query_params.get(self.page_query_param)
+        request.query_params.get(self.page_size_query_param)
 
         # 执行分页逻辑
         return super().paginate_queryset(queryset, request, view)

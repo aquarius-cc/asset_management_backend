@@ -11,6 +11,7 @@
 import logging
 from typing import Any
 
+from django.db import IntegrityError
 from django.http import Http404
 from rest_framework import status
 from rest_framework.exceptions import APIException
@@ -23,6 +24,17 @@ from utils.response_utils import error_response, success_response
 
 # 配置日志记录器
 logger = logging.getLogger(__name__)
+
+
+def _handle_service_error(exc: Exception, log_msg: str, resp_msg: str) -> Response:
+    """R5：五方法 except 兜底统一出口（PermissionError/IntegrityError 已在调用方放行）。
+
+    非 DRF 异常兜底：capture 一次 + 记类型（OC-3 防业务值落盘）+ 统一 500 响应。
+    错误码归位（§5.2）：403/400 不再经此（裸 raise 至全局 handler），本出口仅 500。
+    """
+    capture_exception_safe(exc)
+    logger.error("%s(exception_type=%s)", log_msg, exception_type(exc))
+    return error_response(message=resp_msg, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class LoggingMixin:
@@ -117,11 +129,11 @@ class ResponseWrapperMixin:
             logger.warning("资源不存在")
             return error_response(message="资源不存在或已被删除", status_code=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            # 【修复 S9】生产环境不返回详细错误,仅记录日志
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("列表查询失败(exception_type=%s)", exception_type(e))
-            return error_response(message="查询失败,请稍后重试", status_code=500)
+            # 【R5/§5.2】错误码归位：PermissionError/IntegrityError 裸 raise 至全局 handler（403/400），
+            # 其余兜底走 _handle_service_error 统一 500（不吞内部错误详情）
+            if isinstance(e, (PermissionError, IntegrityError)):
+                raise
+            return _handle_service_error(e, "列表查询失败", "查询失败,请稍后重试")
 
     def create(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """
@@ -142,10 +154,11 @@ class ResponseWrapperMixin:
             # 【修复 S9】让 DRF APIException 正常传播
             raise
         except Exception as e:
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("创建资源失败(exception_type=%s)", exception_type(e))
-            return error_response(message="创建失败,请稍后重试", status_code=500)
+            # 【R5/§5.2】错误码归位：PermissionError/IntegrityError 裸 raise 至全局 handler（403/400）。
+            # create 维持现状，不新增 Http404（创建路径无资源不存在语义）
+            if isinstance(e, (PermissionError, IntegrityError)):
+                raise
+            return _handle_service_error(e, "创建资源失败", "创建失败,请稍后重试")
 
     def retrieve(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """
@@ -167,10 +180,10 @@ class ResponseWrapperMixin:
             # 【修复 S9】让 DRF APIException 正常传播
             raise
         except Exception as e:
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("获取详情失败(exception_type=%s)", exception_type(e))
-            return error_response(message="查询失败,请稍后重试", status_code=500)
+            # 【R5/§5.2】错误码归位：PermissionError/IntegrityError 裸 raise 至全局 handler（403/400）
+            if isinstance(e, (PermissionError, IntegrityError)):
+                raise
+            return _handle_service_error(e, "获取详情失败", "查询失败,请稍后重试")
 
     def update(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """
@@ -190,14 +203,18 @@ class ResponseWrapperMixin:
             self.perform_update(serializer)  # type: ignore[attr-defined]
 
             return success_response(data=serializer.data, message="更新成功")
+        except Http404:
+            logger.warning("资源不存在")
+            return error_response(message="资源不存在或已被删除", status_code=status.HTTP_404_NOT_FOUND)
         except APIException:
             # 【修复 S9】让 DRF APIException 正常传播
             raise
         except Exception as e:
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("更新资源失败(exception_type=%s)", exception_type(e))
-            return error_response(message="更新失败,请稍后重试", status_code=500)
+            # 【R5/§5.2】错误码归位：PermissionError/IntegrityError 裸 raise 至全局 handler（403/400）；
+            # update 新增 Http404 分支（get_object 资源不存在），置于通用 except 之前
+            if isinstance(e, (PermissionError, IntegrityError)):
+                raise
+            return _handle_service_error(e, "更新资源失败", "更新失败,请稍后重试")
 
     def destroy(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         """
@@ -220,10 +237,10 @@ class ResponseWrapperMixin:
             # 【修复 S9】让 DRF APIException 正常传播
             raise
         except Exception as e:
-            # 【A5/OC-3】去 exc_info 防业务值落盘; 堆栈走 Sentry 捕获唯一出口
-            capture_exception_safe(e)
-            logger.error("删除资源失败(exception_type=%s)", exception_type(e))
-            return error_response(message="删除失败,请稍后重试", status_code=500)
+            # 【R5/§5.2】错误码归位：PermissionError/IntegrityError 裸 raise 至全局 handler（403/400）
+            if isinstance(e, (PermissionError, IntegrityError)):
+                raise
+            return _handle_service_error(e, "删除资源失败", "删除失败,请稍后重试")
 
 
 class PaginateAndRespondMixin:

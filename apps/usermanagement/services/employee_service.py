@@ -414,6 +414,28 @@ class EmployeeService:
             raise AppValidationError(detail="员工存在关联资产记录,不允许删除", error_code="HAS_RELATED_ASSETS")
 
     @staticmethod
+    def _lock_employee_for_delete(employee_jobcode: str) -> Employee:
+        """行级锁锁定待删员工(单删/批删守卫复检共用,BF-223/3-4)。
+
+        强锁 select_for_update(FOR UPDATE):与资产 FK INSERT 的 FOR KEY SHARE 冲突,
+        使「先挂后删」被串行化——挂接方持弱锁先提交时,本侧 FOR UPDATE 阻塞至其提交,
+        随后 _ensure_no_related_assets 锁内现查可见新引用 → HAS_RELATED_ASSETS。
+
+        错误口径对齐删除域既有 NOT_FOUND(test_service_coverage 单删/批删缺失断言),
+        不复用 _lock_employee_for_write 的 EMPLOYEE_NOT_FOUND(两类端点口径不同)。
+        锁作用域 = 调用方事务(单删 @transaction.atomic / 批删框架逐条 atomic),
+        须由调用方包裹事务后调用,否则锁即释。
+        """
+        try:
+            return Employee.objects.select_for_update().get(  # type: ignore[no-any-return]
+                employee_jobcode=employee_jobcode, is_deleted=False
+            )
+        except Employee.DoesNotExist:
+            raise AppValidationError(
+                detail=f"员工 {employee_jobcode} 不存在或已删除", error_code="NOT_FOUND"
+            ) from None
+
+    @staticmethod
     @transaction.atomic
     def delete_employee(
         employee_jobcode: str,
@@ -424,10 +446,13 @@ class EmployeeService:
         """单员工软删除（[批次2/M2] 单源：守卫下沉 + 审计，对齐批量 batch_delete_employee）。
 
         前置校验：员工存在（未软删）→ 无关联资产（HAS_RELATED_ASSETS 拦截）→ 软删 → 审计。
+
+        [BF-223/3-4] 行锁闭合竞态：_lock_employee_for_delete 取 FOR UPDATE 强锁后
+        守卫锁内现查（related=None），锁覆盖「检查→删除」全程——「先挂后删」被串行化，
+        挂接方持弱锁先提交时本侧阻塞至其提交，届时守卫可见新引用 → HAS_RELATED_ASSETS。
+        锁原语已保证员工存在且未软删，故无 NOT_FOUND 死分支（缺失由锁原语抛 NOT_FOUND）。
         """
-        employee = EmployeeSelector.get_employee_by_jobcode(employee_jobcode)
-        if not employee or employee.is_deleted:
-            raise AppValidationError(detail=f"员工 {employee_jobcode} 不存在或已删除", error_code="NOT_FOUND")
+        employee = EmployeeService._lock_employee_for_delete(employee_jobcode)
         EmployeeService._ensure_no_related_assets([employee.recordcode] if employee.recordcode else [])
         employee.delete()
         EmployeeAuditAdapter.log_delete(
@@ -444,39 +469,34 @@ class EmployeeService:
         """
         批量删除员工(软删除,逐条独立执行)
 
-        【优化】批量预检查关联资产,减少数据库查询次数
-
         [补漏批2/G4] operator 经 BatchDeleteViewMixin 透传,审计口径对齐单删 delete_employee。
+
+        [BF-223/3-4] B 方案行锁闭合竞态:框架 batch_mixins 逐条 atomic,每条 process_fn 内
+        _lock_employee_for_delete 取 FOR UPDATE 强锁 → 守卫锁内现查(related=None) → 删除,
+        锁作用域=该 per-item 事务。预计算 existing_employees 仅作 NOT_FOUND 快判(不取锁),
+        不作守卫依据——「预计算后、取锁前」提交的资产由锁内现查兜底,否则行锁假闭合。
 
         前置校验:
         - 员工必须存在
         - 员工不存在关联资产记录(作为入库人/申请人/保管人)
         """
-        from apps.assetmanagement.selectors import AssetSelector
-
         ensure_batch_size(len(employee_jobcodes), MAX_BATCH_SIZE, "批量删除")
 
-        # 批量预检查:一次查询所有员工(【M-50/DR-3】复用既有 Selector,不新建)
+        # 批量预检查:一次查询所有员工,仅作 NOT_FOUND 快判(【BF-223/3-4】不作守卫依据)
         existing_employees = EmployeeSelector.get_employees_by_jobcodes(employee_jobcodes)
 
-        # 批量预检查:一次查询所有关联资产的员工
-        # 【修复】FK to_field="recordcode",需提取 recordcode 而非模型实例
-        recordcodes = [emp.recordcode for emp in existing_employees.values() if emp.recordcode]
-        employees_with_assets = AssetSelector.referenced_employee_recordcodes(recordcodes)
-
         # 【DR-1 收敛】逐条删除框架复用 BatchOperationMixin.batch_delete_execute
-        # 预检查数据(existing_employees/employees_with_assets)通过闭包注入
+        # 框架对每条 process_fn 包 transaction.atomic(batch_mixins.py),锁作用域=该 per-item 事务
 
         def _delete_one(jobcode: str) -> None:
-            employee = existing_employees.get(jobcode)
-            if not employee or employee.is_deleted:
+            # NOT_FOUND 快判:预计算未命中(不存在/软删)直接拒,不取锁
+            if jobcode not in existing_employees:
                 raise AppValidationError(detail=f"员工 {jobcode} 不存在或已删除", error_code="NOT_FOUND")
-            # [批次2/M2] 守卫收敛 _ensure_no_related_assets（注入预计算 related 避免二次查）
-            EmployeeService._ensure_no_related_assets(
-                [employee.recordcode] if employee.recordcode else [], related=employees_with_assets
-            )
-            with transaction.atomic():
-                employee.delete()
+            # [BF-223/3-4] 锁内重取 + 守卫锁内现查(related=None):T2 可能在预检后才挂上资产,
+            # 预计算集合看不到 → 必须锁内现查兜底,否则行锁假闭合
+            employee = EmployeeService._lock_employee_for_delete(jobcode)
+            EmployeeService._ensure_no_related_assets([employee.recordcode] if employee.recordcode else [])
+            employee.delete()
             # [补漏批2/G4] operator 透传,对齐单删 delete_employee 四参形态
             EmployeeAuditAdapter.log_delete(
                 employee.employee_jobcode, employee.employee_name, operator_jobcode, operator_name

@@ -8,6 +8,7 @@ AssetOperationLog、CombineSearch 等序列化器。
 from decimal import Decimal
 from typing import Any
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.assetmanagement.interfaces import (
@@ -24,6 +25,18 @@ from apps.assetmanagement.serializers.base_model_serializers import (
     StrictUnknownFieldMixin,
 )
 from core.permissions import is_system_admin
+
+
+def _person_name_with_snapshot(nested: Any, snapshot: str | None) -> str | None:
+    """活数据优先、快照兜底；两侧皆空落 None（对齐 CharField allow_null 输出）。
+
+    【BF-223/3-3】列表页三 name 字段（入库人/申请人/保管人）原直取 FK employee_name，
+    员工硬删（SET_NULL）后恒为 None，责任人姓名丢失。本 helper 在嵌套员工为空时回退
+    0026/0027 快照列。末级 None（非 ''）——与现有 CharField(source=..., allow_null=True)
+    的 null 输出逐位对齐，保 spectacular schema 零 diff。
+    """
+    live = getattr(nested, "employee_name", None) if nested is not None else None
+    return live or snapshot or None
 
 
 class AssetListSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]
@@ -43,15 +56,27 @@ class AssetListSerializer(serializers.ModelSerializer):  # type: ignore[type-arg
     storage_name = serializers.CharField(
         source="asset_storage_recordcode.storage_name", read_only=True, allow_null=True
     )
-    entry_person_name = serializers.CharField(
-        source="asset_entry_person_recordcode.employee_name", read_only=True, allow_null=True
-    )
-    applicant_name = serializers.CharField(
-        source="asset_applicant_recordcode.employee_name", read_only=True, allow_null=True
-    )
-    manager_name = serializers.CharField(
-        source="asset_manager_recordcode.employee_name", read_only=True, allow_null=True
-    )
+    entry_person_name = serializers.SerializerMethodField()
+    applicant_name = serializers.SerializerMethodField()
+    manager_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_entry_person_name(self, obj: Asset) -> str | None:
+        return _person_name_with_snapshot(
+            getattr(obj, "asset_entry_person_recordcode", None), obj.asset_entry_person_name_snapshot
+        )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_applicant_name(self, obj: Asset) -> str | None:
+        return _person_name_with_snapshot(
+            getattr(obj, "asset_applicant_recordcode", None), obj.asset_applicant_name_snapshot
+        )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_manager_name(self, obj: Asset) -> str | None:
+        return _person_name_with_snapshot(
+            getattr(obj, "asset_manager_recordcode", None), obj.asset_manager_name_snapshot
+        )
 
     class Meta:
         model = Asset

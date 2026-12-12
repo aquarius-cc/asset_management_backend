@@ -431,9 +431,7 @@ class EmployeeService:
                 employee_jobcode=employee_jobcode, is_deleted=False
             )
         except Employee.DoesNotExist:
-            raise AppValidationError(
-                detail=f"员工 {employee_jobcode} 不存在或已删除", error_code="NOT_FOUND"
-            ) from None
+            raise AppValidationError(detail=f"员工 {employee_jobcode} 不存在或已删除", error_code="NOT_FOUND") from None
 
     @staticmethod
     @transaction.atomic

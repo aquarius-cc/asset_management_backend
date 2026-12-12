@@ -338,7 +338,8 @@ class EmployeeViewSet(  # type: ignore[misc]
 
     batch_delete_serializer = EmployeeBatchDeleteSerializer
     batch_delete_service = EmployeeService.batch_delete_employee
-    batch_delete_passes_operator = False
+    # [补漏批2/G4] 透传 operator,审计口径对齐单删(delete_employee 已透传四参)
+    batch_delete_passes_operator = True
 
     @extend_schema(
         summary="更改员工状态",

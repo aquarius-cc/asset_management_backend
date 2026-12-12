@@ -435,11 +435,18 @@ class EmployeeService:
         )
 
     @staticmethod
-    def batch_delete_employee(employee_jobcodes: list[str]) -> dict[str, Any]:
+    def batch_delete_employee(
+        employee_jobcodes: list[str],
+        *,
+        operator_jobcode: str | None = None,
+        operator_name: str | None = None,
+    ) -> dict[str, Any]:
         """
         批量删除员工(软删除,逐条独立执行)
 
         【优化】批量预检查关联资产,减少数据库查询次数
+
+        [补漏批2/G4] operator 经 BatchDeleteViewMixin 透传,审计口径对齐单删 delete_employee。
 
         前置校验:
         - 员工必须存在
@@ -470,7 +477,10 @@ class EmployeeService:
             )
             with transaction.atomic():
                 employee.delete()
-            EmployeeAuditAdapter.log_delete(employee.employee_jobcode, employee.employee_name)
+            # [补漏批2/G4] operator 透传,对齐单删 delete_employee 四参形态
+            EmployeeAuditAdapter.log_delete(
+                employee.employee_jobcode, employee.employee_name, operator_jobcode, operator_name
+            )
 
         return BatchOperationMixin.batch_delete_execute(employee_jobcodes, _delete_one)
 

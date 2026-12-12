@@ -388,7 +388,7 @@ class BatchDeleteViewMixin:
         batch_delete_serializer          - 批量删除请求序列化器(BaseBatchDeleteSerializer 子类)
         batch_delete_service             - Service 静态/类方法
                                          (默认签名 ids, *, operator_jobcode, operator_name, user)
-        batch_delete_passes_operator     - 是否计算并传给 operator(employee = False)
+        batch_delete_passes_operator     - 是否计算并传给 operator(默认 True; 仅 Service 不接 operator 时关闭)
         batch_delete_passes_user         - 是否传 user=request.user(damaged/repair/lifecycle/asset = True)
 
     【差异钩子】

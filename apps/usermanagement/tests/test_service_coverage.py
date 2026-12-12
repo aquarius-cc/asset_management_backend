@@ -549,3 +549,31 @@ class TestDeleteEmployeeService:
         with pytest.raises(AppValidationError) as exc_info:
             EmployeeService.delete_employee("NO_SUCH_EMP_SD")
         assert exc_info.value.error_code == "NOT_FOUND"
+
+
+@pytest.mark.django_db
+class TestBatchDeleteEmployeeService:
+    """[补漏批2/G4] 批删 Service 单独持有 operator 透传契约,不依赖视图路径。"""
+
+    def test_batch_delete_preserves_operator_in_audit(self, department):
+        """批删成功 → 软删 + AuditLog operator=传入值(防 Service 签名回退丢 operator)。"""
+        Employee.objects.create(
+            employee_jobcode="BD-G4",
+            employee_name="批删审计员工",
+            employee_department=department,
+            employee_phone="13720001004",
+        )
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            result = EmployeeService.batch_delete_employee(
+                ["BD-G4"], operator_jobcode="OP-G4", operator_name="操作人G4"
+            )
+        assert result["success_count"] == 1
+        assert result["fail_count"] == 0
+        audit = (
+            AuditLog.objects.filter(record_code="BD-G4", app_label="employee", operation_type="delete")
+            .order_by("-id")
+            .first()
+        )
+        assert audit is not None
+        assert audit.operator_jobcode == "OP-G4"
+        assert audit.operator_name == "操作人G4"

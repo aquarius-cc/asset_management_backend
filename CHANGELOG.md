@@ -18,6 +18,7 @@
 - 即将弃用的功能
 
 ### 修复 (Fixed)
+- 批次2 后端补漏（G3/G4，BF-223 留痕实修，2026-12-12）：① G3 员工 DELETE 端点 API 层测试补齐——`test_employee_view_api.py` 新增 `TestEmployeeDeleteApi`（5 用例：view→Service 接线锚 / 200 信封软删审计 / 403 门禁 / 404 / 批删 operator 透传），单删 operator 断言对齐 destroy 实际口径 `(auth_username, str(user)`；② G4 批删审计 operator 不对称修复——`employee_view.py:341` `batch_delete_passes_operator` False→True（Mixin 解析并下传 `resolve_operator`）+ `employee_service.py:438` `batch_delete_employee` 签名加 kw-only `operator_jobcode/operator_name`（复刻 department 同构形态）+ `:473` 审计 `log_delete` 补传 operator（对齐单删四参）+ `batch_mixins.py:391` 注释删过期 `(employee = False)`。先红后绿：G4 批删用例红灯 3 次稳定（View 层审计 operator=None / Service 层 TypeError），G3 单删 4 用例绿-first；补丁后 6 用例全绿 + 既有批删回归 24 passed + D-5/rbac 16 passed。来源：docs/Review/遗留需修复问题20261212.md 批次 2；详见活账本 BF-223。
 - 部门管理单条删除守卫收口（BF-215）：`DELETE /departments/{code}/` 改经 `DepartmentService.delete_department`
   路由（行锁内 FOR UPDATE 复检 + 员工/子部门双守卫 DEPT_HAS_EMPLOYEES / HAS_CHILD_DEPARTMENTS + AuditLog
   delete 审计），与批量删除共用同一实现；守卫拒绝返回 400 携 `data.error_code`，成功响应契约不变。批量删除

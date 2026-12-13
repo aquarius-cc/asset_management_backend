@@ -42,9 +42,8 @@ class HardDiskSNService:
         if not sn_code:
             raise AppValidationError(detail="硬盘序列号不能为空", error_code="MISSING_SN_CODE")
 
-        # FK 反序列化产物可能是 Asset 对象, 归一化为 recordcode 字符串后再校验可见性
-        asset_ref = data.get("asset_recordcode")
-        asset_recordcode = asset_ref.recordcode if isinstance(asset_ref, Asset) else asset_ref
+        # [批次4/G5] FK 反序列化产物可能是 Asset 对象, 归一化为 recordcode 字符串后再校验可见性（_normalize_asset_ref 单源）
+        asset_recordcode = HardDiskSNService._normalize_asset_ref(data.get("asset_recordcode"))
         if user is not None and asset_recordcode:
             HardDiskSNService._resolve_asset(asset_recordcode, user=user)
 
@@ -194,15 +193,41 @@ class HardDiskSNService:
         return asset
 
     @staticmethod
+    def _normalize_asset_ref(ref: Any) -> str | None:
+        """FK 引用归一（DR-1 单源，对齐 M5 _resolve_parent_asset_type 先例）。
+
+        None → None；Asset 实例 → getattr(recordcode, None)（recordcode 可空，
+        空实例无法被跨资产解析，调用方按不可见目标语义走 ASSET_NOT_FOUND）；
+        其余（字符串等）→ str(ref)。
+        """
+        if ref is None:
+            return None
+        if isinstance(ref, Asset):
+            return getattr(ref, "recordcode", None)
+        return str(ref)
+
+    @staticmethod
+    def _reject_foreign_asset(bound_rc: str | None, target_rc: str | None, *, detail: str) -> None:
+        """禁止跨资产改挂守卫单源（DR-1，PATCH 与 batch_save 共用）。
+
+        bound_rc == target_rc → 立即 return（同资产放行，不校验可见性）；
+        否则抛 ASSET_MISMATCH，detail 由调用方传入（保留两种既有文案，
+        前端只消费 error_code，契约不受影响）。
+        """
+        if bound_rc == target_rc:
+            return
+        raise AppValidationError(detail=detail, error_code="ASSET_MISMATCH")
+
+    @staticmethod
     def _validate_asset_rebind(harddisk: HardDiskSN, update_data: dict[str, Any], *, user: Any) -> None:
-        """[批次2/M8] 单条 PATCH 禁跨资产改挂(B2 固定五步,口径对齐 batch_save)。
+        """[批次2/M8] 单条 PATCH 禁跨资产改挂(B2 固定五步)。
 
         1. 未提供 asset_recordcode → 放行(不改挂,同资产改其他字段零回归);
         2. ref is None → 拒清空(禁止硬盘脱离资产,ASSET_MISMATCH);
-        3. 归一 new_rc(实例→recordcode / 字符串原样);
+        3. 归一 new_rc(_normalize_asset_ref:实例→recordcode/字符串原样);
         4. 同资产(new_rc==old_rc) → 放行、不校验可见性(保持现行为);
         5. 跨资产 → _resolve_asset(new) 先行(不可见/不存在 ASSET_NOT_FOUND,B12)
-           再拒 ASSET_MISMATCH(对齐 batch_save :203-204 口径)。
+           再拒 ASSET_MISMATCH(_reject_foreign_asset 单源,与 _resolve_targets 共用)。
         """
         old_rc = harddisk.asset_recordcode_id
         if "asset_recordcode" not in update_data:
@@ -210,17 +235,16 @@ class HardDiskSNService:
         ref = update_data["asset_recordcode"]
         if ref is None:
             raise AppValidationError(detail="禁止清空硬盘所属资产", error_code="ASSET_MISMATCH")  # 步骤 2
-        # [批次2/M8] recordcode 归一 str（Asset.recordcode 可空 → getattr 模式 + 空值守卫，
-        # 对齐 M5 _resolve_parent_asset_type 先例；空 recordcode 实例无法被跨资产解析，
-        # 按不可见目标语义走 ASSET_NOT_FOUND）
-        new_rc = getattr(ref, "recordcode", None) if isinstance(ref, Asset) else str(ref)
+        # [批次4/G5] recordcode 归一走 _normalize_asset_ref 单源（Asset.recordcode 可空 →
+        # getattr 模式 + 空值守卫；空 recordcode 实例无法被跨资产解析，按不可见目标语义走 ASSET_NOT_FOUND）
+        new_rc = HardDiskSNService._normalize_asset_ref(ref)
         if not new_rc:
             raise AppValidationError(detail="目标资产 recordcode 不存在", error_code="ASSET_NOT_FOUND")
         if new_rc == old_rc:
             return  # 步骤 4: 同资产 → 放行、不校验可见性
-        # 步骤 5: 跨资产 → 目标可见性先行(不可见 ASSET_NOT_FOUND)→ 拒跨资产(ASSET_MISMATCH)
+        # 步骤 5: 跨资产 → 目标可见性先行(不可见 ASSET_NOT_FOUND)→ 拒跨资产(ASSET_MISMATCH 单源)
         HardDiskSNService._resolve_asset(new_rc, user=user)
-        raise AppValidationError(detail="禁止跨资产改挂硬盘", error_code="ASSET_MISMATCH")
+        HardDiskSNService._reject_foreign_asset(old_rc, new_rc, detail="禁止跨资产改挂硬盘")
 
     @staticmethod
     def _resolve_targets(asset: Asset, rcs: list[str]) -> dict[str, HardDiskSN]:
@@ -233,11 +257,11 @@ class HardDiskSNService:
                 error_code="HARD_DISK_NOT_FOUND",
             )
         for target in targets.values():
-            if target.asset_recordcode_id != asset.recordcode:
-                raise AppValidationError(
-                    detail=f"硬盘 {target.harddisk_sn_code} 属于其他资产,禁止批量跨资产修改",
-                    error_code="ASSET_MISMATCH",
-                )
+            HardDiskSNService._reject_foreign_asset(
+                target.asset_recordcode_id,
+                asset.recordcode,
+                detail=f"硬盘 {target.harddisk_sn_code} 属于其他资产,禁止批量跨资产修改",
+            )
         return targets
 
     @staticmethod

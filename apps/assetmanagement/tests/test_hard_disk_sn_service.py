@@ -151,6 +151,51 @@ class TestHardDiskSNUpdateRebind:
             HardDiskSNService.update(hd.recordcode, {"asset_recordcode": other}, user=invisible_user)
         assert exc_info.value.error_code == "ASSET_NOT_FOUND"
 
+    def test_reject_foreign_asset_helper_is_single_source(self):
+        """[批次4/G5] 单源守卫 helper 直调（重构前 AttributeError → 红）：
+        等值放行不抛、跨资产抛 ASSET_MISMATCH 且 detail 逐字来自调用方入参"""
+        # 等值 → 立即 return，不抛
+        assert HardDiskSNService._reject_foreign_asset("RC1", "RC1", detail="不应到达") is None
+        # 跨资产 → ASSET_MISMATCH + detail 原文
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService._reject_foreign_asset("RC-old", "RC-new", detail="禁止跨资产改挂硬盘")
+        assert exc_info.value.error_code == "ASSET_MISMATCH"
+        assert exc_info.value.detail == "禁止跨资产改挂硬盘"
+
+    def test_cross_asset_guard_consistent_between_patch_and_batch_save(
+        self, asset, storage, asset_type, admin_auth_user
+    ):
+        """[批次4/G5] 口径回归锁：PATCH 与 batch_save 各自触发跨资产，
+        error_code 均为 ASSET_MISMATCH（重构前后皆绿，锁 DR-1 单源语义）"""
+        hd = HardDiskSNService.create(
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-Guard", "harddisk_type": "SSD"}
+        )
+        other = Asset.objects.create(
+            asset_code="SN-Guard-OTHER",
+            asset_name="守卫他资产",
+            asset_purchase_price=1000.00,
+            asset_purchase_date="2024-01-01",
+            asset_entry_date="2024-01-15",
+            asset_storage_recordcode=storage,
+            asset_type_recordcode=asset_type,
+            asset_current_status="in_store",
+        )
+        # PATCH 路径
+        with pytest.raises(AppValidationError) as patch_exc:
+            HardDiskSNService.update(hd.recordcode, {"asset_recordcode": other}, user=admin_auth_user)
+        assert patch_exc.value.error_code == "ASSET_MISMATCH"
+        # batch_save 路径（以 other 身份更新 hd）
+        with pytest.raises(AppValidationError) as batch_exc:
+            HardDiskSNService.batch_save(
+                other.recordcode,
+                [{"recordcode": hd.recordcode, "harddisk_type": "NVMe"}],
+                user=admin_auth_user,
+            )
+        assert batch_exc.value.error_code == "ASSET_MISMATCH"
+        # 两路径守卫后硬盘归属未变
+        hd.refresh_from_db()
+        assert hd.asset_recordcode_id == asset.recordcode
+
 
 @pytest.mark.django_db
 class TestHardDiskSNDelete:

@@ -11,6 +11,7 @@ from django.db import transaction
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, OutAsset, RecycleAsset
 from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector
+from apps.assetmanagement.services.employee_fk_guard import _ensure_employees_not_deleted, resolve_for_degrade
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from core.batch_mixins import BatchOperationMixin
 from core.exceptions import AppValidationError
@@ -150,6 +151,9 @@ class OutAssetService:
     @staticmethod
     def _build_asset_people_update(asset: Asset, applicant: Any, manager: Any, using_location: Any) -> list[str]:
         """组装 Asset 主表申请人/保管人/使用地点字段更新(Dynamic update_fields,create/update 共用)"""
+        # 【G2/BF-223 3-4】挂接语义 400 守卫(单点传组保 recordcode 升序锁序;
+        # helper 单源覆盖 create(_apply_outasset_to_asset:189)与 update(:261)双链路)
+        _ensure_employees_not_deleted([applicant, manager])
         update_fields: list[str] = []
         if applicant is not None:
             asset.asset_applicant_recordcode = applicant
@@ -385,6 +389,9 @@ class OutAssetService:
         ):
             restore, value = OutAssetService._resolve_snapshot_employee(snapshot, original_key, fallback_key)
             if restore:
+                # 【G2/BF-223 3-4】恢复语义降级: 解析后并发软删 → 置 None 清空而非挂孤儿;
+                # 不抛异常是刻意设计(拒绝会使取消出库对"历史人员已软删"记录永久不可删)
+                value = resolve_for_degrade(value)
                 setattr(asset, field_attr, value)
                 update_fields.append(field_attr)
 

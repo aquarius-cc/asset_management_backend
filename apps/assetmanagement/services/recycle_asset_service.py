@@ -12,6 +12,7 @@ from django.db import transaction
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, BrokenAsset, LostAsset, OutAsset, RecycleAsset, Storage
 from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector
+from apps.assetmanagement.services.employee_fk_guard import _ensure_employees_not_deleted, resolve_for_degrade
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from apps.usermanagement.models import Employee
 from apps.usermanagement.selectors import EmployeeSelector
@@ -284,6 +285,10 @@ class RecycleAssetService:
         if storage_obj:
             asset.asset_storage_recordcode = storage_obj
         if recycle_person_obj:
+            # 【G2/BF-223 3-4】挂接语义 400 守卫(单点覆盖 :110 normal 与 :198 broken/lost;
+            # 传实例绕过 _normalize_recycle_refs 的 jobcode 解析——字符串路径对软删提前返 None 绕过守卫,
+            # 守卫为防御纵深: 防字段被重新接回 Meta.fields 时产生孤儿,当前生产双路径不可达)
+            _ensure_employees_not_deleted([recycle_person_obj])
             asset.asset_entry_person_recordcode = recycle_person_obj
         asset.asset_applicant_recordcode = None
         asset.asset_manager_recordcode = None
@@ -407,11 +412,16 @@ class RecycleAssetService:
             # 回收仅回填出库时已校验过的人员,不构成新的越权写入面。
             update_fields = ["asset_current_status", "updated_at"]  # 【MA-18】显式带戳
             if outasset:
+                # 【G2/BF-223 3-4】恢复语义降级(与 cancel_outasset 写面 7 同策略):
+                # 历史人员已软删 → 置 None 清空而非挂孤儿;不抛异常是刻意设计——
+                # 拒绝会使 cancel_recycle 对"人员已软删"的回收记录永久不可删
+                # (回收时主表人员字段已清空 :288-289,删除守卫只查 Asset 主表三 FK,
+                # OutAsset 历史字段无守卫覆盖 → 员工可自由软删)
                 if outasset.outasset_applicant_recordcode:
-                    asset.asset_applicant_recordcode = outasset.outasset_applicant_recordcode
+                    asset.asset_applicant_recordcode = resolve_for_degrade(outasset.outasset_applicant_recordcode)
                     update_fields.append("asset_applicant_recordcode")
                 if outasset.outasset_manager_recordcode:
-                    asset.asset_manager_recordcode = outasset.outasset_manager_recordcode
+                    asset.asset_manager_recordcode = resolve_for_degrade(outasset.outasset_manager_recordcode)
                     update_fields.append("asset_manager_recordcode")
                 if outasset.outasset_using_location:
                     asset.asset_using_location = outasset.outasset_using_location

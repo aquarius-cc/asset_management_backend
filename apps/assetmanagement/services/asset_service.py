@@ -14,6 +14,10 @@ from django.db import IntegrityError, transaction
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, Contract
 from apps.assetmanagement.selectors import AssetSelector, ContractSelector, DamagedAssetSelector, OutAssetSelector
+from apps.assetmanagement.services.employee_fk_guard import (
+    _ensure_employee_not_deleted_404,
+    _ensure_employees_not_deleted,
+)
 from apps.assetmanagement.state_machine import AssetFSM, AssetState, InvalidTransitionError
 from apps.usermanagement.selectors import EmployeeSelector
 from core.batch_mixins import BatchOperationMixin
@@ -171,6 +175,15 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         asset_data["asset_current_status"] = Asset.AssetStatus.IN_STORE
         # 5A:写合同 FK 前锁内守卫(防"先删后挂"孤儿引用,M-CONC-02 配对)
         _ensure_contract_not_deleted(asset_data.get("asset_contract_recordcode"))
+        # 【G2/BF-223 3-4】写员工三 FK 前批量锁内守卫(插入序 归属→合同→员工);
+        # 单点传组保 recordcode 升序锁序(防互换字段交叉死锁);batch_create 经 process_fn 继承
+        _ensure_employees_not_deleted(
+            [
+                asset_data.get("asset_entry_person_recordcode"),
+                asset_data.get("asset_applicant_recordcode"),
+                asset_data.get("asset_manager_recordcode"),
+            ]
+        )
         codes = AssetCodeGenerator.generate_with_unique_check(
             asset_type=asset_type,
             purchase_number=purchase_number,
@@ -264,6 +277,15 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         if "asset_contract_recordcode" in update_data:
             # 5A:改挂合同前锁内守卫(防"先删后挂"孤儿引用,M-CONC-02 配对)
             _ensure_contract_not_deleted(update_data["asset_contract_recordcode"])
+        # 【G2/BF-223 3-4】改挂员工 FK 前批量锁内守卫(仅字段出现于 update_data 时;
+        # 单点传组保 recordcode 升序锁序;非人员字段更新零触锁 — 防回归用例锚定)
+        _ensure_employees_not_deleted(
+            [
+                update_data[key]
+                for key in ("asset_entry_person_recordcode", "asset_applicant_recordcode", "asset_manager_recordcode")
+                if key in update_data
+            ]
+        )
         before_data = {key: getattr(asset, key) for key in update_data}
         for key, value in update_data.items():
             setattr(asset, key, value)
@@ -454,6 +476,11 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         manager_employee = EmployeeSelector.get_employee_by_jobcode(manager_jobcode)
         if manager_employee is None:
             raise NotFoundError(detail=f"员工 {manager_jobcode} 不存在")
+        # 【G2/BF-223 3-4】赋值前锁内复检(防"解析后并发软删"窄窗口挂孤儿)。
+        # 404 口径随本入口既有契约(BF-012 拍板,账本:743,不夹带状态码变更);
+        # 404 定位按 applicant→manager 入参序(锁序由单源 recordcode 升序保证,两者解耦)
+        _ensure_employee_not_deleted_404(applicant_employee, applicant_jobcode)
+        _ensure_employee_not_deleted_404(manager_employee, manager_jobcode)
         asset.asset_applicant_recordcode = applicant_employee
         asset.asset_manager_recordcode = manager_employee
         # BF-170 M-01:写侧越权兜底——按"变更后归属"校验(R7:View 已传 user,仅 Service 内加校验)

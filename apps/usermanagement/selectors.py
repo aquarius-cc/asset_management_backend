@@ -4,11 +4,11 @@
 
 from typing import Any, cast
 
-from django.db import connection
 from django.db.models import Count, Max, Q, QuerySet
 
 from apps.authusermanagement.models import AuthUser
 from apps.usermanagement.models import Department, Employee, EmployeeStatus, Role, UserRole
+from apps.usermanagement.selector_locks import DepartmentLockMixin
 from core.department_scope import get_employee_scoped_queryset_for_user
 
 
@@ -303,7 +303,7 @@ class EmployeeSelector:
         return Employee.objects.filter(employee_department=department).exists()
 
 
-class DepartmentSelector:
+class DepartmentSelector(DepartmentLockMixin):
     """
     部门查询选择器
 
@@ -312,6 +312,12 @@ class DepartmentSelector:
     树形关联设计(方案 D):
     - 使用 parent FK 查询父子关系
     - 使用 path 字段加速子孙查询和面包屑导航
+
+    【G2 搬移】四行锁方法(lock_rows_for_move / lock_row_for_delete /
+    lock_row_for_create_guard / lock_row_for_update)已移入
+    selector_locks.py::DepartmentLockMixin 单源(DR-1 + DR-5 行数护栏余量),
+    本类继承获得;调用点形态 DepartmentSelector.xxx(...) 不变,
+    monkeypatch/mock.patch 双锚均不破。
     """
 
     @staticmethod
@@ -356,71 +362,6 @@ class DepartmentSelector:
         max_order = agg["max_order"]
         # 空组返回 0(组内首个); 非空组返回 max+1
         return 0 if max_order is None else max_order + 1
-
-    @staticmethod
-    def lock_rows_for_move(department_code: str, target_parent_code: str | None) -> dict[str, Department]:
-        """select_for_update 定序锁定移动双方行,返回 编码->部门 映射
-
-        【M-27】move_department 专用:单查询按 department_code 升序取行,
-        两行在同一定序下获取,避免「互换移动」双向持锁死锁。
-        须在调用方 @transaction.atomic 内使用;移为根(None)或自身移动时只锁单行。
-        """
-        codes = {department_code}
-        if target_parent_code is not None:
-            codes.add(target_parent_code)
-        rows = Department.objects.select_for_update().filter(department_code__in=codes).order_by("department_code")
-        return {row.department_code: row for row in rows}
-
-    @staticmethod
-    def lock_row_for_delete(code: str) -> Department | None:
-        """删除守卫专用: 行锁内读取未删除部门, 已软删/不存在返回 None。
-
-        【BF-215】锁形态照 lock_rows_for_move(M-27 部门域先例裸 select_for_update):
-        锁内复检语义, 无独立锁超时映射(同 M-27 口径)。SoftDeleteManager 自动排除软删行。
-        须在调用方 @transaction.atomic 内使用。
-
-        Args:
-            code: 部门编码
-
-        Returns:
-            锁内部门实例或 None
-        """
-        return Department.objects.select_for_update().filter(department_code=code).first()
-
-    @staticmethod
-    def lock_row_for_create_guard(recordcode: str) -> Department | None:
-        """【BF-216】写侧守卫专用: 按 recordcode 弱锁行内读取部门, 已软删/不存在返回 None。
-
-        锁形态照 contract_selector._lock_contract(BF-210 修复⑤范式): PG → no_key 弱锁 /
-        非 PG 回落普通锁。锁键 = recordcode(防软删后 department_code 复用锁错行, BF-215 账本:11762)。
-        用 all_objects(SoftDeleteManager 默认排除软删行则锁不到软删行)+ 显式 is_deleted=False 锁内复检。
-        须在调用方 @transaction.atomic 内使用。
-
-        Args:
-            recordcode: 部门 recordcode(FK to_field)。Returns: 锁内未删除部门实例或 None。
-        """
-        qs = (
-            Department.all_objects.select_for_update(no_key=True)
-            if connection.vendor == "postgresql"
-            else Department.all_objects.select_for_update()
-        )
-        return qs.filter(recordcode=recordcode, is_deleted=False).first()
-
-    @staticmethod
-    def lock_row_for_update(code: str) -> Department | None:
-        """更新专用(M1): 行锁内读取未删除部门, 已软删/不存在返回 None。
-
-        锁形态照 lock_row_for_delete(M-27 部门域先例裸 select_for_update):
-        防并发丢更新, 无独立锁超时映射(同 M-27 口径)。SoftDeleteManager 自动排除软删行。
-        须在调用方 @transaction.atomic 内使用。
-
-        Args:
-            code: 部门编码
-
-        Returns:
-            锁内部门实例或 None
-        """
-        return Department.objects.select_for_update().filter(department_code=code).first()
 
     @staticmethod
     def has_child_departments(department: Department) -> bool:

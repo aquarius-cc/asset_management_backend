@@ -78,6 +78,23 @@ def _ensure_contract_not_deleted(contract: Any) -> None:
         raise AppValidationError(detail=f"合同 {code} 不存在或已删除", error_code="CONTRACT_NOT_FOUND") from None
 
 
+def _ensure_asset_people_fk_not_deleted(asset_data: dict[str, Any]) -> None:
+    """写资产三处员工 FK 前的批量锁内守卫(G2/BF-223 3-4)。
+
+    插入序:归属→合同→员工;本函数须在 _ensure_contract_not_deleted 之后调用。
+    单点传组,保 recordcode 升序锁序(防互换字段交叉死锁);batch_create_asset
+    经 _create_item → create_asset 继承本实现,无需额外接线。
+    入参三个值均为已解析的 Employee 实例(非 jobcode 字符串)。
+    """
+    _ensure_employees_not_deleted(
+        [
+            asset_data.get("asset_entry_person_recordcode"),
+            asset_data.get("asset_applicant_recordcode"),
+            asset_data.get("asset_manager_recordcode"),
+        ]
+    )
+
+
 class AssetCodeGenerator:
     """
     资产编码生成器
@@ -175,15 +192,7 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         asset_data["asset_current_status"] = Asset.AssetStatus.IN_STORE
         # 5A:写合同 FK 前锁内守卫(防"先删后挂"孤儿引用,M-CONC-02 配对)
         _ensure_contract_not_deleted(asset_data.get("asset_contract_recordcode"))
-        # 【G2/BF-223 3-4】写员工三 FK 前批量锁内守卫(插入序 归属→合同→员工);
-        # 单点传组保 recordcode 升序锁序(防互换字段交叉死锁);batch_create 经 process_fn 继承
-        _ensure_employees_not_deleted(
-            [
-                asset_data.get("asset_entry_person_recordcode"),
-                asset_data.get("asset_applicant_recordcode"),
-                asset_data.get("asset_manager_recordcode"),
-            ]
-        )
+        _ensure_asset_people_fk_not_deleted(asset_data)
         codes = AssetCodeGenerator.generate_with_unique_check(
             asset_type=asset_type,
             purchase_number=purchase_number,

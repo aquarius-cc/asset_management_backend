@@ -308,7 +308,7 @@ class AssetLifecycleMixin:
         return record
 
     @staticmethod
-    # [HALT] 软删除维修记录(仅置 is_deleted=True 留审计; 进行中的记录拒绝)
+    # [HALT] 软删除维修记录(统一软删写集留审计; 进行中的记录拒绝)
     @transaction.atomic
     def delete_repair_asset(
         recordcode: str,
@@ -333,8 +333,7 @@ class AssetLifecycleMixin:
                 error_code="REPAIR_IN_PROGRESS",
             )
 
-        obj.is_deleted = True
-        obj.save(update_fields=["is_deleted", "updated_at"])
+        obj.delete()
 
         AuditLogger.log_operation(
             asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
@@ -348,7 +347,7 @@ class AssetLifecycleMixin:
         return {"recordcode": recordcode, "status": "deleted"}
 
     @staticmethod
-    # [HALT] 软删除损坏资产记录(仅置 is_deleted=True 留审计)
+    # [HALT] 软删除损坏资产记录(统一软删写集留审计)
     @transaction.atomic
     def delete_broken_asset(
         recordcode: str,
@@ -362,8 +361,7 @@ class AssetLifecycleMixin:
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
         if user is not None and obj.asset_recordcode is not None:
             AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
-        obj.is_deleted = True
-        obj.save(update_fields=["is_deleted", "updated_at"])
+        obj.delete()
 
         AuditLogger.log_operation(
             asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
@@ -377,7 +375,7 @@ class AssetLifecycleMixin:
         return {"recordcode": recordcode, "status": "deleted"}
 
     @staticmethod
-    # [HALT] 软删除遗失资产记录(仅置 is_deleted=True 留审计)
+    # [HALT] 软删除遗失资产记录(统一软删写集留审计)
     @transaction.atomic
     def delete_lost_asset(
         recordcode: str,
@@ -391,8 +389,7 @@ class AssetLifecycleMixin:
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
         if user is not None and obj.asset_recordcode is not None:
             AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
-        obj.is_deleted = True
-        obj.save(update_fields=["is_deleted", "updated_at"])
+        obj.delete()
 
         AuditLogger.log_operation(
             asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
@@ -406,7 +403,7 @@ class AssetLifecycleMixin:
         return {"recordcode": recordcode, "status": "deleted"}
 
     @staticmethod
-    # [HALT] 软删除找回资产记录(仅置 is_deleted=True 留审计)
+    # [HALT] 软删除找回资产记录(统一软删写集留审计)
     @transaction.atomic
     def delete_found_asset(
         recordcode: str,
@@ -420,8 +417,7 @@ class AssetLifecycleMixin:
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
         if user is not None:
             AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
-        obj.is_deleted = True
-        obj.save(update_fields=["is_deleted", "updated_at"])
+        obj.delete()
 
         AuditLogger.log_operation(
             asset_code=obj.asset_recordcode.asset_code,

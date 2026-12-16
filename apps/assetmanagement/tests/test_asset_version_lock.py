@@ -69,11 +69,16 @@ class TestSaveVersionFourBranches:
         assert asset.version == 1
 
     def test_branch4_soft_delete_does_not_increment(self, asset, admin_auth_user):
-        """软删只写 is_deleted/updated_at → 不自增"""
+        """软删只写 is_deleted/updated_at → 不自增;业务字段/is_active/version 库值不变(写集封闭)。"""
+        original_name = asset.asset_name
+        original_is_active = asset.is_active
         AssetService.delete_asset(asset_code=asset.asset_code, user=admin_auth_user)
         deleted = Asset.all_objects.get(asset_code=asset.asset_code)
         assert deleted.is_deleted is True
         assert deleted.version == 1
+        # 写集封闭断言:软删不持久化任何业务字段/is_active 变更(D-16 不变量,version_lock 侧镜像)
+        assert deleted.asset_name == original_name
+        assert deleted.is_active == original_is_active
 
 
 @pytest.mark.django_db

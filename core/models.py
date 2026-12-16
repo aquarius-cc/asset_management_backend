@@ -10,7 +10,7 @@
 
 import logging
 import uuid
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 from django.db import IntegrityError, connection, models, transaction
 from django.utils import timezone
@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 #: 仅"插入且未带 update_fields"的 recordcode 唯一约束冲突触发重试;
 #: update_fields 路径(含 delete() 软删)永不重试(不重生成编码)。
 RECORDCODE_MAX_ATTEMPTS = 3
+
+# 统一软删写集（封闭不变量，D-16/W-3 收口）。三诫：
+# 1) 封闭写集——本常量值恰为下述二元组，任何扩写即破坏不变量；
+# 2) 禁 is_active——独立业务开关，与软删语义正交，永久禁入本写集；
+# 3) 合法变更——确需扩展须走 §5.2 审批，并同步测试/护栏/账本（complete-patterns.md）。
+# 护栏：scripts/check_soft_delete_invariants.py（A1 封闭性 / A2 显式红线 / B 单一真源）。
+SOFT_DELETE_UPDATE_FIELDS: Final[tuple[str, ...]] = ("is_deleted", "updated_at")
 
 
 def generate_recordcode_with_prefix(prefix: str = "REC") -> str:
@@ -194,9 +201,14 @@ class BaseModel(TimestampModel):
 
         调用此方法不会真正删除记录,而是标记为已删除状态。
         默认查询将不再返回此记录,但可以通过 all_objects 访问。
+
+        写集为封闭不变量(统一软删写集),禁追加 is_active;合法变更须走 §5.2 审批
+        并同步测试/护栏/账本。具体字段见模块级常量(三诫见其注释)。
         """
+        # [HALT] 软删除统一写集:封闭不变量,禁追加 is_active(独立业务开关,与软删正交);
+        # 扩写须走 §5.2 审批并同步 scripts/check_soft_delete_invariants.py 与账本。
         self.is_deleted = True
-        self.save(using=using, update_fields=["is_deleted", "updated_at"])
+        self.save(using=using, update_fields=list(SOFT_DELETE_UPDATE_FIELDS))
 
     # 批次5 M-45 批C：BaseModel.hard_delete() / restore() 删除——全仓生产与
     # 测试零调用（merge-audit-20261107 M-45⑤；role_service.py:225 的

@@ -121,6 +121,7 @@
 **文件**: `core/models.py:140`
 **问题**: `self.save(using=using, update_fields=['is_deleted', 'updated_at'])` — 如果子类有其他需要更新的字段（如 `is_active`），此处不会触发。
 **影响**: 当前无实际影响，但扩展性受限。
+> **收口注记（2026-12-16，D-16/W-3）**：本条已定性为"假债务"并收口——固定列表非待扩展清单而是**封闭不变量**（扩写会破坏版本锁不变量/最小写语义，`is_active` 为正交业务开关永久禁入）。已落单一常量 `SOFT_DELETE_UPDATE_FIELDS` + fail-closed 护栏 `scripts/check_soft_delete_invariants.py` + 回归测试。详见 complete-patterns.md D-16 条目（✅ 已关闭，v2.9.84）。原"扩展性受限"建议**作废**：扩展方向错误，正确验收为"新字段不进写集 + 护栏绿 + T6 枚举守卫绿"。
 
 ### R4. Pagination 直接修改 request 内部属性 [中]
 **文件**: `core/pagination.py:56-60`

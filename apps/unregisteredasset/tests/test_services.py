@@ -90,6 +90,8 @@ class TestUnregisteredAssetService:
             )
 
         assert "不存在" in str(exc_info.value.detail)
+        # [BF-230/D2] 解析失败分支补 error_code（文案不变）——与锁内复检缺失同码
+        assert exc_info.value.error_code == "EMPLOYEE_NOT_FOUND"
 
     def test_batch_create_success(self, employee):
         """

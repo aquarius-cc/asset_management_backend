@@ -268,12 +268,24 @@ class UnregisteredAssetService:
         _validate_create_scenario(data)
 
         # 设置发现人(代录时为目标工号,否则=操作人)
+        from apps.usermanagement.selector_locks import lock_employees_for_attach
         from apps.usermanagement.selectors import EmployeeSelector
 
         target_jobcode = discovery_person_jobcode or operator_jobcode
         discovery_person = EmployeeSelector.get_employee_by_jobcode(target_jobcode)
         if not discovery_person:
-            raise AppValidationError(detail=f"发现人 {target_jobcode} 不存在")
+            # [BF-230/D2] 补 error_code(原文案不变)——与锁内复检缺失同码,顺序场景与竞态场景统一
+            raise AppValidationError(detail=f"发现人 {target_jobcode} 不存在", error_code="EMPLOYEE_NOT_FOUND")
+
+        # [BF-230] 锁内复检闭合「先删后挂」TOCTOU:解析后、INSERT 前并发软删的发现人,
+        # 由 lock_employees_for_attach(recordcode 升序弱锁,须在既有 @transaction.atomic 内)
+        # 锁内现查 is_deleted=False 拦截。禁自写锁、禁复用 assetmanagement 私有 employee_fk_guard
+        # (跨域私有模块,其 docstring 明定接线处零跨包 import)。缺失抛 EMPLOYEE_NOT_FOUND(400,
+        # 文案对齐 Asset 侧 _ensure_employees_not_deleted 范式;新增失败模式,无既有断言约束)。
+        found = lock_employees_for_attach([discovery_person])
+        recordcode = getattr(discovery_person, "recordcode", None) or ""
+        if recordcode not in found:
+            raise AppValidationError(detail=f"发现人 {target_jobcode} 不存在或已删除", error_code="EMPLOYEE_NOT_FOUND")
 
         data["discovery_person"] = discovery_person
 
@@ -327,6 +339,12 @@ class UnregisteredAssetService:
         # 剔除 batch_execute 为其他消费方生成的 row_number 键, 保持
         # {index, error_code, error_message, input_data} 原结构。仅在本方法内
         # 生效, 不影响其他 10 个 batch_execute 消费方。
+        #
+        # [BF-230/D2 契约结构变化留痕] 发现人不存在场景的 fail_items[].error_code
+        # 由 VALIDATION_ERROR 变为 EMPLOYEE_NOT_FOUND(既有跨域码,非新枚举,不触 §1.3;
+        # 前端泛型 string 零改动 vue types/common.ts:46-52)。结构本身不变(仍四键),
+        # 仅取值随 create 解析失败分支补 error_code 联动。批量条目发现人恒=操作人
+        # (CreateSerializer 不含 discovery_person 字段),操作人不存在即触发同码。
         for fail_item in result["fail_items"]:
             fail_item.pop("row_number", None)
         return result

@@ -24,6 +24,7 @@
     )
 """
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Optional
 
 from django.db.models import Q, QuerySet
@@ -335,3 +336,28 @@ class UnregisteredAssetSelector:
         from apps.unregisteredasset.models import UnregisteredAsset
 
         return UnregisteredAsset.objects.filter(unregistered_code=unregistered_code, is_deleted=False).exists()
+
+    @staticmethod
+    def referenced_employee_recordcodes(employee_recordcodes: Iterable[str]) -> set[str]:
+        """[BF-230] 员工批量删除守卫「发现人」引用集合（与 asset_selector.py:381-405 同型）。
+
+        员工删除守卫（employee_service._ensure_no_related_assets）本域引用检查单源。
+        行级隔离豁免：员工删除守卫（全局引用存在性检查，无部门语义），不做行级过滤。
+        FK to_field="recordcode"：values_list("discovery_person_id") 运行时返回 recordcode
+        字符串（attname 存 recordcode 字符串，非 int pk）；django-stubs 按 to_field 推算，
+        统一 str() 归一，符合运行时语义。is_deleted=False：软删的未登记资产不算引用
+        （与 Asset 侧同型）。approver 为 SET_NULL 语义（删除后静默清空），不属本守卫
+        （账本明令禁与 discovery_person 合并，BF-230）。
+        """
+        from apps.unregisteredasset.models import UnregisteredAsset
+
+        employee_list = list(employee_recordcodes)
+        if not employee_list:
+            return set()
+        referenced: set[str] = set()
+        for recordcode in UnregisteredAsset.objects.filter(
+            discovery_person__in=employee_list, is_deleted=False
+        ).values_list("discovery_person_id", flat=True):
+            if recordcode:
+                referenced.add(str(recordcode))
+        return referenced

@@ -294,3 +294,5 @@ class TestFp16DiscoveryWhitelist:
         body = {**CREATE_BODY, "discovery_person": "NO-SUCH-JOBCODE"}
         response = users["sys"].post(_list_url(), body, format="json")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        # [BF-230/D2] 解析失败分支补 error_code（文案不变）——与锁内复检缺失同码
+        assert response.data["data"]["error_code"] == "EMPLOYEE_NOT_FOUND"

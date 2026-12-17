@@ -9,6 +9,7 @@ from django.db import models
 from apps.assetmanagement.models.asset_type import AssetType
 from apps.assetmanagement.models.contract import Contract
 from apps.assetmanagement.models.storage import Storage
+from apps.usermanagement.employee_snapshot import employee_name_jobcode
 from apps.usermanagement.models import Employee
 from core.models import BaseModel, SoftDeleteManager
 
@@ -72,9 +73,13 @@ def _derive_employee_snapshots(asset: "Asset", update_fields: list[str] | None) 
     ):
         emp = getattr(asset, fk)
 
-        setattr(asset, f"{prefix}_name_snapshot", getattr(emp, "employee_name", "") or "")
+        # [BF-230] 取值收敛 employee_name_jobcode 微纯函数（DR-1 跨域共用单源）；
+        # 语义逐字等价：getattr(emp, "...", "") or "" → (name, jobcode)。
+        name_snap, jobcode_snap = employee_name_jobcode(emp)
 
-        setattr(asset, f"{prefix}_jobcode_snapshot", getattr(emp, "employee_jobcode", "") or "")
+        setattr(asset, f"{prefix}_name_snapshot", name_snap)
+
+        setattr(asset, f"{prefix}_jobcode_snapshot", jobcode_snap)
 
         if update_fields is not None:
             synced.extend((f"{prefix}_name_snapshot", f"{prefix}_jobcode_snapshot"))

@@ -28,13 +28,48 @@ import string
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.db import models
+from django.db.models import ObjectDoesNotExist
 from django.utils import timezone
 
+from apps.usermanagement.employee_snapshot import employee_name_jobcode
 from core.models import BaseModel
 
 
 if TYPE_CHECKING:
     from django.db.models import Manager
+
+
+def _derive_discovery_person_snapshot(asset: "UnregisteredAsset", update_fields: list[str] | None) -> list[str]:
+    """[BF-230] 发现人快照派生（UnregisteredAsset.save 的 C901 拆分 helper，照 asset.py:_derive_employee_snapshots 范式）。
+
+    新建/全量写（update_fields is None），或本次命中 discovery_person → 派生发现人
+    2 列快照（姓名/工号）。返回需并入写回的快照列名（全量写时无 update_fields
+    可并 → 返回空列表，快照列随全量 save 自然落库）。快照空值写 ""（非 None）。
+
+    门控语义：软删路径 update_fields=("is_deleted","updated_at")（core/models.py
+    SOFT_DELETE_UPDATE_FIELDS）不含 discovery_person → 派生不触发 → 软删写集封闭
+    不变量零破坏。
+
+    悬空保护：FK 目标物理缺失（DBA 绕过约束）时 self.discovery_person 抛
+    RelatedObjectDoesNotExist（ObjectDoesNotExist 子类）→ 跳过派生、保留既有快照，
+    绝不覆写为 ""（否则 update/approve 全量保存会丢快照且 500）。
+    """
+    if not (update_fields is None or "discovery_person" in update_fields):
+        return []
+
+    try:
+        emp = asset.discovery_person
+    except ObjectDoesNotExist:
+        # 悬空：保留既有快照，不派生不覆写（返回空列表 → update_fields 不追加快照列）
+        return []
+
+    name_snap, jobcode_snap = employee_name_jobcode(emp)
+    asset.discovery_person_name_snapshot = name_snap
+    asset.discovery_person_jobcode_snapshot = jobcode_snap
+
+    if update_fields is not None:
+        return ["discovery_person_name_snapshot", "discovery_person_jobcode_snapshot"]
+    return []
 
 
 class UnregisteredAsset(BaseModel):
@@ -122,6 +157,27 @@ class UnregisteredAsset(BaseModel):
         related_name="unregistered_discovered",
         verbose_name="发现人",
         help_text="发现资产的人员工号(通过 recordcode 关联)",
+    )
+    # [BF-230] 发现人快照列：DO_NOTHING + 必填 FK 无 DB 级删除保护语义，员工被删后
+    # 追溯断链。快照在 UnregisteredAsset.save() 单点派生（命中 discovery_person 即派生
+    # 2 列），保留删除时刻的姓名/工号。editable=False（写入只经 save 派生，不入序列化器
+    # 写字段面）；null=True 兼容存量行（迁移 0004 backfill 前为 NULL）；刻意不入任何
+    # 写字段投影（快照非业务写字段）。属性形态与 Asset 侧快照列（asset.py:282-329）一致。
+    discovery_person_name_snapshot = models.CharField(
+        max_length=100,
+        verbose_name="发现人姓名快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="发现人姓名快照(删除员工后仍可追溯,save 派生)",
+    )
+    discovery_person_jobcode_snapshot = models.CharField(
+        max_length=20,
+        verbose_name="发现人工号快照",
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="发现人工号快照(删除员工后仍可追溯,save 派生)",
     )
 
     # ==========================================
@@ -289,10 +345,27 @@ class UnregisteredAsset(BaseModel):
         自动生成未登记资产编码(如果未提供)。
         编码格式:UNR-YYYYMMDD-XXXXXX(6位随机字符)
 
+        [BF-230] derive 快照派生:新建/全量写,或本次命中 discovery_person → 派生
+        发现人 2 列快照(姓名/工号)。原 update_fields 只读用于判定;快照列合并进最终
+        一次写回的 update_fields。快照空值写 ""(非 None)。独立 helper 防 C901。
+
         Args:
             *args: 位置参数
             **kwargs: 关键字参数
         """
+        update_fields = kwargs.get("update_fields")  # 先保存原始写字段集(只读用于判定)
+
+        # [BF-230] 快照派生(独立 helper 降 C901 复杂度,语义见 _derive_discovery_person_snapshot)
+        synced = _derive_discovery_person_snapshot(self, update_fields)
+
+        # 一次性合并写回(快照列去重追加,照 asset.py:_merge_writeback_fields 范式)
+        if update_fields is not None and synced:
+            merged = list(update_fields)
+            for field in synced:
+                if field not in merged:
+                    merged.append(field)
+            kwargs["update_fields"] = merged
+
         if not self.unregistered_code:
             self.unregistered_code = self._generate_code()
         super().save(*args, **kwargs)

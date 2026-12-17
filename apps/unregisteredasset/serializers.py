@@ -19,6 +19,8 @@
 
 from typing import Any
 
+from django.core.exceptions import ObjectDoesNotExist
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.unregisteredasset.constants import UNREGISTERED_UPDATE_ALLOWED_FIELDS
@@ -148,9 +150,27 @@ class UnregisteredAssetListSerializer(serializers.ModelSerializer):  # type: ign
     approval_status_display = serializers.CharField(
         source="get_approval_status_display", read_only=True, help_text="审批状态显示文本"
     )
-    discovery_person_name = serializers.CharField(
-        source="discovery_person.employee_name", read_only=True, help_text="发现人姓名"
-    )
+    # [BF-230] 发现人姓名兜底：活数据优先 → 快照兜底 → 末级 ""（非 None）。
+    # 本域基线 discovery_person_name 为非空 string（无 nullable，在 required，
+    # api-schema-baseline.json:26934-26938），故末级落 "" 且 extend_schema_field
+    # 不加 allow_null（与 Asset 侧 entry_person_name 的 allow_null 口径不同，
+    # 各自按基线对齐）。help_text 保留以维持基线 description="发现人姓名"。
+    # 防御性冗余：DBA 绕过约束硬删员工时 FK 目标物理缺失，本域列表 select_related
+    # 为 INNER JOIN（必填 FK），悬空行整行不可见 → 兜底当前不可达，为未来查询层
+    # 放开留接口（BF-230 账本口径）。
+    discovery_person_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField(help_text="发现人姓名"))
+    def get_discovery_person_name(self, obj: UnregisteredAsset) -> str:
+        try:
+            emp = obj.discovery_person
+        except ObjectDoesNotExist:
+            emp = None
+        if emp is not None:
+            live = getattr(emp, "employee_name", None)
+            if live:
+                return str(live)
+        return str(obj.discovery_person_name_snapshot or "")
 
     class Meta:
         model = UnregisteredAsset
@@ -219,11 +239,27 @@ class UnregisteredAssetDetailSerializer(serializers.ModelSerializer):  # type: i
 
     def get_discovery_person(self, obj: UnregisteredAsset) -> dict[str, Any] | None:
         """获取发现人信息"""
-        if obj.discovery_person:
+        # [BF-230] 悬空兜底（论证走 # 注释不进 schema，保基线 description 逐字节零漂移）：
+        # DBA 绕过约束硬删员工时 FK 目标物理缺失，obj.discovery_person 抛
+        # RelatedObjectDoesNotExist（ObjectDoesNotExist 子类，继承 AttributeError 非假值，
+        # 直取即冒泡 500——本域真正的读侧爆点）。捕获后回退快照 dict 保持 {jobcode,name}
+        # 形状；两侧皆空仍返 None（基线 :26699 已 nullable → schema 零漂移）。
+        # 防御性冗余：应用内硬删被 DB 约束拒（提交期 IntegrityError 回滚），DBA 绕过为
+        # 低概率运维场景，为未来查询层放开留接口（BF-230 账本口径）。
+        try:
+            emp = obj.discovery_person
+        except ObjectDoesNotExist:
+            emp = None
+        if emp is not None:
             return {
-                "jobcode": obj.discovery_person.employee_jobcode,
-                "name": obj.discovery_person.employee_name,
+                "jobcode": emp.employee_jobcode,
+                "name": emp.employee_name,
             }
+        # 悬空/缺失：回退快照（活数据优先原则的兜底分支）
+        jobcode = obj.discovery_person_jobcode_snapshot
+        name = obj.discovery_person_name_snapshot
+        if jobcode or name:
+            return {"jobcode": jobcode, "name": name}
         return None
 
     def get_approver(self, obj: UnregisteredAsset) -> dict[str, Any] | None:

@@ -395,23 +395,37 @@ class EmployeeService:
         return BatchOperationMixin.batch_execute(employee_data_list, _create_item)
 
     @staticmethod
-    def _ensure_no_related_assets(recordcodes: list[str], related: set[str] | None = None) -> None:
-        """员工作为入库人/申请人/保管人被资产引用时禁止删除（DR-1；批量可注入预计算结果）。
+    def _ensure_no_related_assets(recordcodes: list[str]) -> None:
+        """员工作为入库人/申请人/保管人被资产引用、或作为发现人被未登记资产引用时禁止删除。
 
         [批次2/M2] 单删对齐批量守卫——旧单删（view destroy 直走 perform_destroy）无此拦截，
         资产 asset_manager/applicant_recordcode 被 SET_NULL 静默清空、责任人追溯丢失。
-        批量路径注入一次查询的 related 集合避免二次查（batch_delete_employee 闭包）；
-        单删路径 related=None 自查询。
+
+        [BF-230] 守卫扩围两域并集：Asset 三 FK（入库人/申请人/保管人）∪ 未登记资产
+        discovery_person（发现人，DO_NOTHING + 必填）。两域各自 Selector 单源
+        （asset_selector.py:381-405 / unregisteredasset selectors referenced_employee_recordcodes），
+        跨包 import 延迟到函数体内（仿既有 AssetSelector 调用，防 usermanagement ↔
+        unregisteredasset 模块加载环）。approver 为 SET_NULL 语义（删除后静默清空），
+        不属本守卫（账本明令禁与 discovery_person 合并，BF-230）。
+
+        [BF-230/D3] 移除死形参 related——两处调用方（单删 :454 / 批删 :496）均不传，
+        旧 docstring「批量注入预计算结果」已被 BF-223/3-4 的锁内现查取代（批删预计算
+        existing_employees 仅作 NOT_FOUND 快判，不作守卫依据）。锁内现查由调用方
+        _lock_employee_for_delete 取 FOR UPDATE 强锁后保证（单删/批删双路径同型）。
         """
         from apps.assetmanagement.selectors import AssetSelector
+        from apps.unregisteredasset.selectors import UnregisteredAssetSelector
 
         codes = [rc for rc in recordcodes if rc]
         if not codes:
             return
-        if related is None:
-            related = AssetSelector.referenced_employee_recordcodes(codes)
+        related = AssetSelector.referenced_employee_recordcodes(
+            codes
+        ) | UnregisteredAssetSelector.referenced_employee_recordcodes(codes)
         if set(codes) & related:
-            raise AppValidationError(detail="员工存在关联资产记录,不允许删除", error_code="HAS_RELATED_ASSETS")
+            raise AppValidationError(
+                detail="员工存在关联资产或未登记资产记录,不允许删除", error_code="HAS_RELATED_ASSETS"
+            )
 
     @staticmethod
     def _lock_employee_for_delete(employee_jobcode: str) -> Employee:

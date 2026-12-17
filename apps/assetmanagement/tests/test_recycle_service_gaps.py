@@ -229,18 +229,18 @@ class TestBrokenLostFinalize:
 class TestBatchDeleteRecycle:
     """批量删除: 文案/恢复/触发词/上限"""
 
-    def test_batch_delete_not_found_detail(self):
-        result = RecycleAssetService.batch_delete_recycle_asset(["RC-GONE"])
+    def test_batch_delete_not_found_detail(self, full_scope_user):
+        result = RecycleAssetService.batch_delete_recycle_asset(["RC-GONE"], user=full_scope_user)
         assert result["fail_items"][0]["error_code"] == "NOT_FOUND"
         assert result["fail_items"][0]["error_message"] == "回收记录 RC-GONE 不存在"
 
-    def test_batch_delete_wrong_status_detail(self, recycle_asset):
+    def test_batch_delete_wrong_status_detail(self, recycle_asset, full_scope_user):
         """资产未处于 recycled_pending: 拒删文案逐字"""
-        result = RecycleAssetService.batch_delete_recycle_asset([recycle_asset.recordcode])
+        result = RecycleAssetService.batch_delete_recycle_asset([recycle_asset.recordcode], user=full_scope_user)
         assert result["fail_items"][0]["error_code"] == "STATUS_NOT_ALLOWED"
         assert result["fail_items"][0]["error_message"] == "关联资产当前状态为 in_use,不允许删除回收记录"
 
-    def test_batch_delete_restores_fields_and_trigger(self, outasset, storage, user):
+    def test_batch_delete_restores_fields_and_trigger(self, outasset, storage, user, full_scope_user):
         """批删回收记录: 资产回 in_use 并从出库记录恢复申请人/保管人/使用地点"""
         # OutAsset 记录侧补齐可恢复字段(夹具只写在 Asset 侧,恢复源在 OutAsset 侧)
         outasset.outasset_applicant_recordcode = user
@@ -259,7 +259,9 @@ class TestBatchDeleteRecycle:
         assert asset.asset_current_status == "recycled_pending"
         assert asset.asset_applicant_recordcode is None  # 回收时已清空
 
-        result = RecycleAssetService.batch_delete_recycle_asset([created.recordcode], operator_jobcode="U001")
+        result = RecycleAssetService.batch_delete_recycle_asset(
+            [created.recordcode], operator_jobcode="U001", user=full_scope_user
+        )
         assert result["success_count"] == 1
         asset.refresh_from_db()
         assert asset.asset_current_status == "in_use"
@@ -269,20 +271,20 @@ class TestBatchDeleteRecycle:
         log = AssetOperationLog.objects.filter(asset_code="A001", operation_type="state_change").order_by("-id").first()
         assert log.description == "状态从 recycled_pending 变更为 in_use (触发: cancel_recycle)"
 
-    def test_batch_delete_cancel_invalid_transition_code(self, recycle_asset, storage, user):
+    def test_batch_delete_cancel_invalid_transition_code(self, recycle_asset, storage, user, full_scope_user):
         from apps.assetmanagement.state_machine import InvalidTransitionError
 
         recycle_asset.asset_recordcode.asset_current_status = "recycled_pending"
         recycle_asset.asset_recordcode.save(update_fields=["asset_current_status"])
         with mock.patch("apps.assetmanagement.services.recycle_asset_service.AssetFSM.cancel_recycle") as cr:
             cr.side_effect = InvalidTransitionError("boom")
-            result = RecycleAssetService.batch_delete_recycle_asset([recycle_asset.recordcode])
+            result = RecycleAssetService.batch_delete_recycle_asset([recycle_asset.recordcode], user=full_scope_user)
         assert result["fail_items"][0]["error_code"] == "INVALID_STATE_TRANSITION"
 
-    def test_batch_delete_exceeds_limit(self):
+    def test_batch_delete_exceeds_limit(self, full_scope_user):
         """批量上限 100: 101 条立即拒绝(BATCH_SIZE_EXCEEDED, 不进逐条流程)"""
         with pytest.raises(AppValidationError) as exc:
-            RecycleAssetService.batch_delete_recycle_asset([f"RC-{i}" for i in range(101)])
+            RecycleAssetService.batch_delete_recycle_asset([f"RC-{i}" for i in range(101)], user=full_scope_user)
         assert exc.value.error_code == "BATCH_SIZE_EXCEEDED"
 
 

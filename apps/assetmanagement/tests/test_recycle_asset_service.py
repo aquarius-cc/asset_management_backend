@@ -170,33 +170,36 @@ class TestBatchDeleteRecycleAsset:
             }
         )
 
-    def test_batch_delete_exceeds_limit_raises(self):
+    def test_batch_delete_exceeds_limit_raises(self, full_scope_user):
         codes = [f"RC{i}" for i in range(101)]
         with pytest.raises(AppValidationError) as exc_info:
-            RecycleAssetService.batch_delete_recycle_asset(codes)
+            RecycleAssetService.batch_delete_recycle_asset(codes, user=full_scope_user)
         assert exc_info.value.error_code == "BATCH_SIZE_EXCEEDED"
 
-    def test_batch_delete_nonexistent(self):
-        result = RecycleAssetService.batch_delete_recycle_asset(["NONEXIST"])
+    def test_batch_delete_nonexistent(self, full_scope_user):
+        result = RecycleAssetService.batch_delete_recycle_asset(["NONEXIST"], user=full_scope_user)
         assert result["success_count"] == 0
         assert result["fail_count"] == 1
         assert result["fail_items"][0]["error_code"] == "NOT_FOUND"
 
-    def test_batch_delete_wrong_status(self, out_asset, storage, user):
+    def test_batch_delete_wrong_status(self, out_asset, storage, user, full_scope_user):
         ra = self._create_recycle(out_asset, storage, user)
         asset = out_asset.asset_recordcode
         asset.asset_current_status = "in_store"
         asset.save(update_fields=["asset_current_status"])
-        result = RecycleAssetService.batch_delete_recycle_asset([ra.recordcode])
+        result = RecycleAssetService.batch_delete_recycle_asset([ra.recordcode], user=full_scope_user)
         assert result["success_count"] == 0
         assert result["fail_items"][0]["error_code"] == "STATUS_NOT_ALLOWED"
 
-    def test_batch_delete_success_records_audit_log(self, out_asset, storage, user):
+    def test_batch_delete_success_records_audit_log(self, out_asset, storage, user, full_scope_user):
         """取消回收成功后应写入状态变更审计日志"""
         ra = self._create_recycle(out_asset, storage, user)
         asset = out_asset.asset_recordcode
         result = RecycleAssetService.batch_delete_recycle_asset(
-            [ra.recordcode], operator_jobcode=user.employee_jobcode, operator_name=user.employee_name
+            [ra.recordcode],
+            operator_jobcode=user.employee_jobcode,
+            operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result["success_count"] == 1
         asset.refresh_from_db()
@@ -294,12 +297,15 @@ class TestRecycleWithBrokenLostMarks:
         assert "recycled_pending" in log.description
         assert "lost" in log.description
 
-    def test_normal_recycle_emits_no_broken_lost_audit(self, out_asset, storage, user):
+    def test_normal_recycle_emits_no_broken_lost_audit(self, out_asset, storage, user, full_scope_user):
         """回归护栏: 正常回收路径不得向 broken/lost 转换审计泄漏(保障 normal 分支不动)"""
         asset = out_asset.asset_recordcode
         ra = self._create_recycle(out_asset, storage, user)
         result = RecycleAssetService.batch_delete_recycle_asset(
-            [ra.recordcode], operator_jobcode=user.employee_jobcode, operator_name=user.employee_name
+            [ra.recordcode],
+            operator_jobcode=user.employee_jobcode,
+            operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result["success_count"] == 1
         asset.refresh_from_db()

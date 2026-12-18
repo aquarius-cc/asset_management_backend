@@ -470,7 +470,7 @@ class UnregisteredAssetService:
 
     @staticmethod
     def batch_delete_unregistered(
-        ids: list[str], operator_jobcode: str, operator_name: str | None = None, user: Any = None
+        ids: list[str], operator_jobcode: str, operator_name: str | None = None, *, user: Any
     ) -> dict[str, Any]:
         """批量删除未登记资产(软删除,仅待审批)
 
@@ -479,15 +479,16 @@ class UnregisteredAssetService:
         AppValidationError(error_code) 抛出,由框架映射为 NOT_FOUND /
         STATUS_NOT_ALLOWED / VALIDATION_ERROR / INTERNAL_ERROR 结构。
 
-        【B14 行级】传入 user 时逐条按行级隔离过滤:越权条目与不存在条目
+        【B14 行级】user 必填,逐条按行级隔离过滤:越权条目与不存在条目
         同构返回 NOT_FOUND(4.5 语义4: 不泄露存在性),无权限条目跳过删除。
 
         Args:
             ids: 待删除编码列表
             operator_jobcode: 操作人工号
             operator_name: 操作人姓名(可选)
-            user: 请求用户(HTTP 上下文必传,视图 mixin 经 batch_delete_passes_user
-                注入);仅 Service 直调(无 HTTP 上下文,如单测)时不传,保持无 scope 行为
+            user: 请求用户(必填 kw-only; 视图 mixin 经 batch_delete_passes_user
+                注入; Service 直调须显式传 user, 显式传 None 将得空集并全部
+                落 NOT_FOUND)
 
         Returns:
             dict: batch_delete_execute 统一结果(total/success_count/fail_count/
@@ -496,12 +497,7 @@ class UnregisteredAssetService:
         from core.batch_mixins import BatchOperationMixin
 
         def _delete_item(item_id: str) -> None:
-            if user is not None:
-                instance = (
-                    UnregisteredAssetSelector.get_queryset_for_user(user).filter(unregistered_code=item_id).first()
-                )
-            else:
-                instance = UnregisteredAssetSelector.get_by_code(item_id)
+            instance = UnregisteredAssetSelector.get_queryset_for_user(user).filter(unregistered_code=item_id).first()
             if not instance:
                 raise AppValidationError(detail=f"未登记资产 {item_id} 不存在", error_code="NOT_FOUND")
             if not instance.can_delete():

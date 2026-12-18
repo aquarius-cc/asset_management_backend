@@ -381,7 +381,8 @@ class DamagedAssetService:
         asset_recordcodes: list[str],
         operator_jobcode: str | None,
         operator_name: str | None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """
         批量取消待报废申请(DR-1 收敛: 循环框架复用 BatchOperationMixin)

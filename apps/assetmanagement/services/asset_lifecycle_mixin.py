@@ -539,7 +539,8 @@ class AssetLifecycleMixin:
         delete_service_method: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """批量删除损坏/遗失/找回记录(子类差异仅 delete_service_method 参数)"""
         from core.batch_mixins import BatchOperationMixin
@@ -564,7 +565,8 @@ class AssetLifecycleMixin:
         ids: list[str],
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """批量删除维修记录"""
         from apps.assetmanagement.models import RepairAsset

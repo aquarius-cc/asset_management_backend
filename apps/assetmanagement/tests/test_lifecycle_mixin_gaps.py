@@ -301,10 +301,12 @@ class TestBatchContracts:
         assert log.operator_jobcode == ""
         assert not log.operator_name
 
-    def test_batch_delete_lifecycle_default_operator_empty(self, asset):
+    def test_batch_delete_lifecycle_default_operator_empty(self, asset, full_scope_user):
         """batch_delete_lifecycle 默认操作人透传为空(杀批量层默认值变异)"""
         record = AssetLifecycleMixin.mark_asset_broken(asset_code="A001", broken_reason="摔坏")
-        result = AssetLifecycleMixin.batch_delete_lifecycle_asset([record.recordcode], "delete_broken_asset")
+        result = AssetLifecycleMixin.batch_delete_lifecycle_asset(
+            [record.recordcode], "delete_broken_asset", user=full_scope_user
+        )
         assert result["success_count"] == 1
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="delete")
         assert log.operator_jobcode == ""

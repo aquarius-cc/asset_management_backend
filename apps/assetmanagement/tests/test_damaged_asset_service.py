@@ -393,7 +393,7 @@ class TestCancelAssetRecordcode:
         asset_damaged.refresh_from_db()
         assert asset_damaged.asset_current_status == Asset.AssetStatus.IN_USE
 
-    def test_cancel_success_batch_inherits_original_status(self, asset_damaged):
+    def test_cancel_success_batch_inherits_original_status(self, asset_damaged, full_scope_user):
         """批量取消经委托自动继承新回退语义:original_status="broken" → broken"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -405,6 +405,7 @@ class TestCancelAssetRecordcode:
             [asset_damaged.recordcode],
             operator_jobcode="U001",
             operator_name="操作人",
+            user=full_scope_user,
         )
         asset_damaged.refresh_from_db()
         assert asset_damaged.asset_current_status == Asset.AssetStatus.BROKEN

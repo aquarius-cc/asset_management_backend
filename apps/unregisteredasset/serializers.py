@@ -264,29 +264,47 @@ class UnregisteredAssetDetailSerializer(serializers.ModelSerializer):  # type: i
 
     def get_approver(self, obj: UnregisteredAsset) -> dict[str, Any] | None:
         """获取审批人信息"""
-        if obj.approver:
+        # [BF-231] FK 目标物理缺失（DBA 绕过约束）时描述符抛 RelatedObjectDoesNotExist
+        # （ObjectDoesNotExist 子类），直取冒泡 500；捕获后回退 None 维持 nullable 契约。
+        try:
+            approver = obj.approver
+        except ObjectDoesNotExist:
+            approver = None
+        if approver is not None:
             return {
-                "jobcode": obj.approver.employee_jobcode,
-                "name": obj.approver.employee_name,
+                "jobcode": approver.employee_jobcode,
+                "name": approver.employee_name,
             }
         return None
 
     def get_related_asset(self, obj: UnregisteredAsset) -> dict[str, Any] | None:
         """获取关联资产信息"""
-        if obj.related_asset:
+        # [BF-231] FK 目标物理缺失（DBA 绕过约束）时描述符抛 RelatedObjectDoesNotExist
+        # （ObjectDoesNotExist 子类），直取冒泡 500；捕获后回退 None 维持 nullable 契约。
+        try:
+            asset = obj.related_asset
+        except ObjectDoesNotExist:
+            asset = None
+        if asset is not None:
             return {
-                "code": obj.related_asset.asset_code,
-                "name": obj.related_asset.asset_name,
+                "code": asset.asset_code,
+                "name": asset.asset_name,
             }
         return None
 
     def get_result_asset(self, obj: UnregisteredAsset) -> dict[str, Any] | None:
         """获取结果资产信息"""
-        if obj.result_asset:
+        # [BF-231] FK 目标物理缺失（DBA 绕过约束）时描述符抛 RelatedObjectDoesNotExist
+        # （ObjectDoesNotExist 子类），直取冒泡 500；捕获后回退 None 维持 nullable 契约。
+        try:
+            asset = obj.result_asset
+        except ObjectDoesNotExist:
+            asset = None
+        if asset is not None:
             return {
-                "code": obj.result_asset.asset_code,
-                "name": obj.result_asset.asset_name,
-                "status": obj.result_asset.asset_current_status,
+                "code": asset.asset_code,
+                "name": asset.asset_name,
+                "status": asset.asset_current_status,
             }
         return None
 

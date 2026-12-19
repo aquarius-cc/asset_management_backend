@@ -25,19 +25,26 @@ def _log_failure(dependency: str, exc: Exception) -> None:
 
 
 def probe_database() -> bool:
-    from django.db import connection
+    from django.db import connection, transaction
 
     try:
-        with connection.cursor() as cursor:
-            # [D-13①] 探针查询自身受 statement_timeout 会话级兜底（set_config 第三参 true
-            # = 仅当前事务），防 DB 半死时探针挂死拖垮 healthcheck。
-            # [D-13③] 空 REDIS_URL 时 probe_redis 必失败 → /health/ 探针 unhealthy
-            # 属本地 fail-closed 预期（仅 runserver/pytest 场景，无编排层 env 注入），非缺陷。
-            if connection.vendor == "postgresql" and settings.HEALTH_DB_STATEMENT_TIMEOUT_MS > 0:
-                cursor.execute(
-                    "SELECT set_config('statement_timeout', %s, true)", [str(settings.HEALTH_DB_STATEMENT_TIMEOUT_MS)]
-                )
-            cursor.execute("SELECT 1")
+        # [D-13①] 探针查询受 statement_timeout 事务级兜底（is_local=true + atomic，
+        # 退出即回滚不污染池化连接），防 DB 半死时探针挂死拖垮 healthcheck。
+        # [D-13③] 空 REDIS_URL 时 probe_redis 必失败 → /health/ 探针 unhealthy
+        # 属本地 fail-closed 预期（仅 runserver/pytest 场景，无编排层 env 注入），非缺陷。
+        if connection.vendor == "postgresql" and settings.HEALTH_DB_STATEMENT_TIMEOUT_MS > 0:
+            # [BF-233] 两条语句纳入同一事务：is_local 设置在事务内生效、退出 atomic 即回滚，
+            # 修复 autocommit 下逐语句独立事务致设置失效、SELECT 1 无超时执行的缺口。
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        [str(settings.HEALTH_DB_STATEMENT_TIMEOUT_MS)],
+                    )
+                    cursor.execute("SELECT 1")
+        else:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
         return True
     except Exception as exc:
         _log_failure("database", exc)

@@ -20,11 +20,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import connection
 from django.db.utils import OperationalError
 from django.test.utils import CaptureQueriesContext
 
 from core.json_formatter import StructuredJSONFormatter
 from core.logging_filters import TraceIDFilter
+
+
+# [BF-233] 仓根 scripts/ 入 sys.path：消费 health_probe_ast 共享判定（DR-1 单实现）。
+# parents[3]=仓根（本文件在 core/tests/ 下：parents[2]=backend、parents[3]=仓根）；
+# 后端 conftest.py:14 仅插入 apps/，不含 scripts/，故此处显式插入（对齐 scripts/tests/conftest.py:12-13 范式）。
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+from health_probe_ast import find_set_config_atomic_violations
 
 
 SECRET_FIXTURE = "redis://:s3cr3t@redis:6379/0 postgresql://u:p@db:5432/prod"
@@ -59,6 +68,48 @@ def _assert_structured_probe_log(record, *, ctx, expected):
 
 def _probe_log_records(caplog):
     return [r for r in caplog.records if r.name == "health" and r.levelno == logging.WARNING]
+
+
+class _SpyCursor:
+    """[BF-233] 探针 cursor 间谍（DR-1：步骤1 in_atomic_block 红测与步骤5 PG 语义双断言共用）。
+
+    拦截条件：``sql.strip() == "SELECT 1"``——拦截只认 SQL 文本，``connection.in_atomic_block``
+    的当前值由 ``on_probe`` 回调记录为**断言对象**（而非过滤门槛）。二者不可合一：步骤1 红测
+    要断言的正是「SELECT 1 执行时 in_atomic_block 为真」，若把 in_atomic_block 兼作拦截门槛，
+    修复前 autocommit 下该值恒假 → 条件短路 → spy 永远静默 → 红测拿不到断言对象（逻辑冲突，
+    本批实施期实测暴露）。步骤5 双断言同理需无条件拦截后读 current_setting。
+
+    纵深防御动机（BF-233 判定段直证）：Django 6.0.8 PG ``is_usable()`` 健康检查走裸 psycopg
+    cursor（postgresql/base.py:486-496「bypassing Django's utilities」），与本 spy 遮蔽的
+    ``BaseDatabaseWrapper.cursor`` 两条路径不交叉；池化前提 CONN_MAX_AGE==0
+    （postgresql/base.py:192-195）与本项目 600 互斥 → 池路径不存在。故健康检查结构性不经过
+    本 spy，拦截条件无需为它设门槛。
+
+    ``real_cursor`` 必须是 monkeypatch 之前捕获的原始 bound method（先捕获后使用，
+    消除「patch 前/后」时序陷阱）；``on_probe`` 在拦截命中瞬间调用（红测记录
+    ``connection.in_atomic_block``；PG 语义测试经真实 cursor 读 current_setting）。
+    """
+
+    def __init__(self, real_cursor, on_probe):
+        self._real_cursor = real_cursor
+        self._on_probe = on_probe
+        self._cursor = None
+
+    def __enter__(self):
+        self._cursor = self._real_cursor().__enter__()
+        return self
+
+    def __exit__(self, *args):
+        return self._cursor.__exit__(*args)
+
+    def execute(self, sql, params=None):
+        if sql.strip() == "SELECT 1":
+            self._on_probe()
+        return self._cursor.execute(sql, params if params is not None else [])
+
+    def close(self):
+        if self._cursor is not None:
+            self._cursor.close()
 
 
 def _assert_no_secrets(msg: str) -> None:
@@ -278,6 +329,7 @@ class TestProbeDatabaseStatementTimeout:
         else:
             assert not has_set_config
 
+    @pytest.mark.django_db
     def test_pg_vendor_injects_set_config(self, monkeypatch):
         """PG 分支: 执行 set_config('statement_timeout', ...) 且探针 healthy"""
         from unittest.mock import MagicMock
@@ -294,6 +346,7 @@ class TestProbeDatabaseStatementTimeout:
         executed = [call.args[0] for call in cursor.execute.call_args_list]
         assert any("set_config" in sql for sql in executed)
 
+    @pytest.mark.django_db
     def test_pg_zero_timeout_skips_set_config(self, monkeypatch):
         """HEALTH_DB_STATEMENT_TIMEOUT_MS=0: PG 下也跳过(显式关闭兜底)"""
         from unittest.mock import MagicMock
@@ -309,3 +362,129 @@ class TestProbeDatabaseStatementTimeout:
         assert health_probe.probe_database() is True
         executed = [call.args[0] for call in cursor.execute.call_args_list]
         assert not any("set_config" in sql for sql in executed)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_probe_select1_runs_inside_atomic_block(self, monkeypatch):
+        """[BF-233 步骤1 红测] 修复前 autocommit 下 SELECT 1 不在任何事务内 → in_atomic_block=False → 红。
+
+        脱离 db fixture 的外层 atomic（:267 假绿成因），用 transaction=True 还原生产 autocommit
+        语义。spy 在 SELECT 1 执行瞬间记录 connection.in_atomic_block：
+        - 修复前（两次独立 execute，无事务包裹）：autocommit 下每条 execute 各自成隐式事务，
+          SELECT 1 执行时 in_atomic_block=False → 断言失败（红）。
+        - 修复后（transaction.atomic() 包裹两条 execute）：SELECT 1 在 atomic 块内执行，
+          in_atomic_block=True → 断言通过（绿）。
+        SQLite 下 PG 分支跳过 set_config，但结构断言（同事务性）仍成立 → CI 全环境可跑。
+        """
+        from django.db import connection
+
+        from core.health_probe import probe_database
+
+        observed_in_atomic = []
+
+        def _on_probe():
+            observed_in_atomic.append(connection.in_atomic_block)
+
+        real_cursor = connection.cursor
+        monkeypatch.setattr(connection, "cursor", lambda: _SpyCursor(real_cursor, _on_probe))
+        assert probe_database() is True
+        assert observed_in_atomic, "spy 未拦截到 SELECT 1（探针未执行或拦截条件失配）"
+        assert all(observed_in_atomic), (
+            f"SELECT 1 未在 atomic 块内执行（in_atomic_block={observed_in_atomic}）——"
+            "BF-233 缺口：is_local=true 在 autocommit 下保护不到探针查询"
+        )
+        # [BF-233] 显式恢复原始 cursor：transaction=True 的 teardown 会 TRUNCATE 清库，
+        # 若 spy 仍遮蔽 connection.cursor，TRUNCATE 经 _SpyCursor 委托时 cursor 状态异常
+        # （单跑 PASS、全类跑 ERROR 的根因）。undo 后 teardown 走真 cursor，清库正常。
+        monkeypatch.undo()
+
+    def test_ast_guard_real_repo_is_green(self):
+        """[BF-233 步骤3] AST 结构守卫真仓绿锚：修复后 health_probe.py 零违例。
+
+        判定逻辑唯一实现于 scripts/health_probe_ast.py（DR-1），本用例仅消费共享函数。
+        路径解析 parents[2]=backend（对齐 :233 H2 守卫范式）。
+        """
+        source = (Path(__file__).resolve().parents[2] / "core" / "health_probe.py").read_text(encoding="utf-8")
+        violations = find_set_config_atomic_violations(source)
+        assert violations == [], f"真仓修复后应零违例，实际: {violations}"
+
+    def test_ast_guard_buggy_form_is_red(self):
+        """[BF-233 步骤3] AST 守卫红夹具：buggy 形态（cursor 内但无 atomic 祖先）→ 违例非空。
+
+        夹具字符串自包含（不依赖真仓状态），证谓词能抓住当前缺口形态防回潮。
+        """
+        buggy_source = (
+            "def probe():\n"
+            "    with connection.cursor() as cursor:\n"
+            "        cursor.execute(\"SELECT set_config('statement_timeout', '3000', true)\")\n"
+            '        cursor.execute("SELECT 1")\n'
+        )
+        violations = find_set_config_atomic_violations(buggy_source)
+        assert len(violations) >= 1, f"buggy 形态应违例，实际: {violations}"
+
+    def test_ast_guard_correct_form_is_green(self):
+        """[BF-233 步骤3] AST 守卫绿夹具：正确形态（atomic 外 + cursor 内）→ 零违例。"""
+        correct_source = (
+            "def probe():\n"
+            "    with transaction.atomic():\n"
+            "        with connection.cursor() as cursor:\n"
+            "            cursor.execute(\"SELECT set_config('statement_timeout', '3000', true)\")\n"
+            '            cursor.execute("SELECT 1")\n'
+        )
+        violations = find_set_config_atomic_violations(correct_source)
+        assert violations == [], f"正确形态应零违例，实际: {violations}"
+
+    @pytest.mark.django_db(transaction=True)
+    def test_statement_timeout_scoped_to_probe_transaction(self, monkeypatch):
+        """[BF-233 步骤5] PG 语义双断言：statement_timeout 在探针事务内生效 + 退出后复原 baseline。
+
+        存在理由（冻结规格）：步骤1 的 in_atomic_block 与步骤3 的 AST 守卫只证「两条语句在同一
+        事务」，证不了 is_local=true 语义与值注入——后人把第三参改 false，结构守卫全绿但连接池
+        污染回归（complete-patterns.md :1505 明确要防的场景），只有 current_setting() 能锁死。
+
+        双断言：① 执行时生效——探针事务内 current_setting('statement_timeout') ∈ ("3s","3000ms")
+        （覆盖 PG 显示归一化两形态）；② 退出 atomic 后复原——再读 == baseline（is_local=true
+        不污染池化连接的设计意图直证）。baseline 前置捕获（不硬编码 '0'，免被既有会话设置干扰）。
+
+        CI 默认即 PG（ci.yml:219-240 postgres:16 service + pytest.ini:2 development→PG），
+        测试每次真跑；非 PG vendor 时 skip（不计失败，CT-7 权威以 CI 为准）。
+        """
+        from core.health_probe import probe_database
+
+        if connection.vendor != "postgresql":
+            pytest.skip("statement_timeout 为 PG 专有语义")
+
+        # 先捕获原始 cursor 工厂（monkeypatch 之前），三处原始读取统一走 real_cursor（消除时序陷阱）
+        real_cursor = connection.cursor
+
+        # baseline 前置捕获：经真实 cursor 读会话默认值（不硬编码 '0'）
+        with real_cursor() as c:
+            c.execute("SELECT current_setting('statement_timeout')")
+            baseline = c.fetchone()[0]
+
+        observed: list = []
+
+        def _on_probe():
+            # spy 拦截 SELECT 1 瞬间：经真实 cursor 另读 current_setting（同连接同事务内）
+            with real_cursor() as probe:
+                probe.execute("SELECT current_setting('statement_timeout')")
+                observed.append(probe.fetchone()[0])
+
+        monkeypatch.setattr(connection, "cursor", lambda: _SpyCursor(real_cursor, _on_probe))
+        assert probe_database() is True
+        assert observed, "spy 未拦截到 SELECT 1（探针未执行）"
+
+        # 断言①：执行时生效——值在探针语句上生效（PG 归一化两形态）
+        assert observed[0] in ("3s", "3000ms"), (
+            f"statement_timeout 未在探针事务内生效（observed={observed}）——is_local 语义或值注入失效"
+        )
+
+        # 断言②：退出 atomic 后复原到 baseline（is_local=true 不污染池化连接）
+        with real_cursor() as c:
+            c.execute("SELECT current_setting('statement_timeout')")
+            after = c.fetchone()[0]
+        assert after == baseline, (
+            f"退出 atomic 后 statement_timeout 未复原（baseline={baseline}, after={after}）——is_local=true 池污染回归"
+        )
+
+        # 显式恢复原始 cursor（防 transaction=True teardown TRUNCATE 经 spy，同步骤1 教训）
+        monkeypatch.undo()

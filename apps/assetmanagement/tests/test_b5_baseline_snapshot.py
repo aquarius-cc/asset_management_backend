@@ -81,7 +81,8 @@ class TestDamagedBaseline:
     def test_batch_delete_missing_id_after_dr1(self, admin_client_fixture):
         """[已变更 commit e85b6cf+本次] 错误码透传: VALIDATION_ERROR → DAMAGED_ASSET_NOT_FOUND
 
-        前端证据: 无 error_code 分支消费(b5-frontend-error-code-search.md)。
+        前端证据: 批量 fail_items[].error_code 无前端分支消费(b5-frontend-error-code-search.md);
+        单条 data.error_code 透传面已活跃(前端 VERSION_CONFLICT 判别, BF-234 订正登记)。
         """
         url = reverse("damaged-assets-batch-delete")
         resp = admin_client_fixture.post(url, {"ids": ["NO_SUCH"]}, format="json")

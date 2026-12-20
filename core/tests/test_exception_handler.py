@@ -155,3 +155,17 @@ def test_drf_validation_error_field_level_returns_400():
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.data["message"] == "参数验证失败"
     assert response.data["data"] == detail
+
+
+def test_resource_conflict_version_error_code_exposed_in_data():
+    """VERSION_CONFLICT 是前端乐观锁合并分支的消费契约(BF-234/#41 延伸),删除透传即红。
+
+    消费链: asset_service.py CAS 失败抛 ResourceConflictError(error_code="VERSION_CONFLICT")
+    → 本 handler 透传至 data.error_code → 前端 assetUpdateMerge.ts isVersionConflict 判别
+    → AssetForm.vue 专属 409 分支弹乐观锁合并弹窗。禁止以「前端零消费」为由删除透传。
+    """
+    response = _call_handler(ResourceConflictError(detail="资产已被其他用户修改", error_code="VERSION_CONFLICT"))
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert set(response.data.keys()) == {"code", "message", "data"}
+    assert response.data["data"] == {"error_code": "VERSION_CONFLICT"}

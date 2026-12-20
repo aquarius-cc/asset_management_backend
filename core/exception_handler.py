@@ -88,7 +88,7 @@ def _handle_unhandled_exception(exc: Any) -> Response:
     # 捕获 PermissionError(如 AssetOperationLog 只读保护),返回 403
     # 不返回 str(exc),防止内部实现细节泄露
     if isinstance(exc, PermissionError):
-        logger.warning(f"权限错误: {exc}")
+        logger.warning("权限错误(exception_type=%s)", exception_type(exc))
         return error_response(message="权限不足,无法执行此操作", status_code=status.HTTP_403_FORBIDDEN)
 
     # 捕获数据库 IntegrityError(唯一约束/外键/非空),返回 400 + 用户可读消息

@@ -3,6 +3,8 @@
 覆盖 custom_exception_handler 对各类异常的统一响应格式。
 """
 
+import logging
+
 from django.db import IntegrityError
 from django.http import Http404
 from rest_framework import status
@@ -118,6 +120,23 @@ def test_permission_error_returns_403():
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.data["code"] == 403
+
+
+def test_permission_error_logs_only_exception_type(caplog):
+    """PermissionError 兜底日志只记类型,不落 str(exc)(OC-3 / 发现 4-2 回归)."""
+    secret = "审计日志是只读表,禁止修改已有记录"
+    with caplog.at_level(logging.WARNING, logger="core.exception_handler"):
+        response = _call_handler(PermissionError(secret))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.data["code"] == 403
+    assert response.data["message"] == "权限不足,无法执行此操作"
+    records = [r for r in caplog.records if r.name == "core.exception_handler" and r.levelno == logging.WARNING]
+    assert len(records) == 1
+    assert records[0].exc_info is None
+    msg = records[0].getMessage()
+    assert "exception_type=PermissionError" in msg
+    assert secret not in msg
 
 
 def test_integrity_error_returns_400_with_keyword_message():

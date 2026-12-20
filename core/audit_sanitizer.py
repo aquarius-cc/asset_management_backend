@@ -14,6 +14,7 @@ from utils.string_utils import mask_phone_number
 
 
 #: 字段名 → 脱敏函数。新增 PII 字段只在此登记(DR-4: 复用 utils 既有实现)。
+# 2026-12-20 盘点：快照实际字段面仅 employee_phone 含手机号；auth_phone 经核实不入快照，MA-19 口径维持。
 AUDIT_SENSITIVE_FIELD_MASKERS: dict[str, Callable[[str], str]] = {
     "employee_phone": mask_phone_number,
 }

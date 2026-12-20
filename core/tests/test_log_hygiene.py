@@ -26,7 +26,6 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # 文件相对路径 → 允许的 message 级 str(exc) 出现次数（登记下批，修完清空）
 EXC_MSG_ALLOWLIST: dict[str, int] = {
-    "core/exception_handler.py": 1,  # :91  f"权限错误: {exc}"
     "apps/assetmanagement/services/operation_log_service.py": 1,  # :96  f"...失败: {e}"
     "core/throttles.py": 1,  # :34  惰性 "%s" + exc
     # BF-208 守卫落盘时新发现 2 处（方案基线外），同批登记下批修

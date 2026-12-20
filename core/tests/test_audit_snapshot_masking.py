@@ -60,3 +60,9 @@ class TestMaskerRegistryExtensible:
 
         result = audit_sanitizer.mask_sensitive_snapshot({fake_field: "13812345678"})
         assert result[fake_field] == "138****5678"
+
+    def test_registry_covers_known_pii_fields(self):
+        """登记表须覆盖唯一已知 PII 键 employee_phone(防误删); 新增键须同步本断言(MA-19 按需另批)."""
+        from core import audit_sanitizer
+
+        assert {"employee_phone"} <= set(audit_sanitizer.AUDIT_SENSITIVE_FIELD_MASKERS)

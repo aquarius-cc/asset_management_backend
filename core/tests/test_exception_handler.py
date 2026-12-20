@@ -124,9 +124,9 @@ def test_permission_error_returns_403():
 
 def test_permission_error_logs_only_exception_type(caplog):
     """PermissionError 兜底日志只记类型,不落 str(exc)(OC-3 / 发现 4-2 回归)."""
-    secret = "审计日志是只读表,禁止修改已有记录"
+    raw_msg = "审计日志是只读表,禁止修改已有记录"
     with caplog.at_level(logging.WARNING, logger="core.exception_handler"):
-        response = _call_handler(PermissionError(secret))
+        response = _call_handler(PermissionError(raw_msg))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.data["code"] == 403
@@ -136,7 +136,7 @@ def test_permission_error_logs_only_exception_type(caplog):
     assert records[0].exc_info is None
     msg = records[0].getMessage()
     assert "exception_type=PermissionError" in msg
-    assert secret not in msg
+    assert raw_msg not in msg
 
 
 def test_integrity_error_returns_400_with_keyword_message():

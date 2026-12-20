@@ -100,3 +100,33 @@ class TestUnregisteredAssetExport:
         force_authenticate(request, user=user)
         response = UnregisteredAssetViewSet.as_view({"get": "export_excel"})(request)
         assert response.status_code == 403
+
+    def test_export_asset_admin_200_with_rows(self, db):
+        """[BF-236/1-2] 局部收窄不得误伤 asset_admin（§4.2 导出 ✅）"""
+        # asset_admin 行级隔离需部门（规则1：空部门码收敛为空集），显式创建部门
+        from apps.usermanagement.models import Department
+
+        dept = Department.objects.create(department_code="EXP-AA-DEPT", department_name="导出测试部")
+        user = _make_user("exp-unr-assetadmin", EmployeeRole.ASSET_ADMIN)
+        discoverer = Employee.objects.get(employee_jobcode="exp-unr-assetadmin")
+        discoverer.employee_department = dept
+        discoverer.save()
+        _make_unregistered("UNR-EXP-AA", discoverer)  # 本部门可见（规则2 部门过滤）
+        codes = _export_first_column(user)
+        assert "UNR-EXP-AA" in codes
+
+    def test_export_auditor_403(self, db):
+        """[BF-236/1-2] §4.5 auditor 未登记资产不可见 → 导出 403（权限声明面收口）"""
+        employee = Employee.objects.create(
+            employee_jobcode="UNR-EXP-E-AUD",
+            employee_name="发现人审计",
+            role=EmployeeRole.REGULAR_USER,
+            employee_phone=next(_phones),
+        )
+        _make_unregistered("UNR-EXP-AUD", employee)
+        user = _make_user("exp-unr-auditor", EmployeeRole.AUDITOR)
+        url = reverse("unregisteredasset:unregisteredasset-export-excel")
+        request = APIRequestFactory().get(url)
+        force_authenticate(request, user=user)
+        response = UnregisteredAssetViewSet.as_view({"get": "export_excel"})(request)
+        assert response.status_code == 403

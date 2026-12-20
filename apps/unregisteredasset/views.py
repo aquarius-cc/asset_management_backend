@@ -140,6 +140,13 @@ class UnregisteredAssetViewSet(  # type: ignore[misc]
 
     def get_permissions(self) -> list[BasePermission]:
         """按 4.5 矩阵「角色×动作」分发角色门禁(行级隔离由 get_queryset 兜底)"""
+        # [BF-236/1-2] export_excel 局部收窄：公共 resolve 中 export_excel 短路
+        # (CanExportExcel 四角色含 auditor)优先于 action_overrides，auditor 可触达
+        # 导出端点。数据面 none() 兜底无泄露，但权限声明面与 §4.5「auditor 查看 ❌」
+        # 冲突。局部覆写：导出与 list/retrieve 同门槛(IsAssetAdminOrAbove)，
+        # auditor/regular 403。公共 resolve 优先级不动(控回归面，对齐 contract_view OP-04)。
+        if self.action == "export_excel":
+            return [IsAssetAdminOrAbove()]
         return resolve_viewset_permissions(
             self.action,
             admin_actions=frozenset(),

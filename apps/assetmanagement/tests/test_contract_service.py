@@ -108,7 +108,7 @@ class TestAddPaymentRecord:
         assert result.amount_paid == Decimal("0.3")
         assert result.amount_unpaid == Decimal("49999.70")
         data = json.loads(result.paid_record)
-        assert data["payments"][2]["amount"] == "0.1"
+        assert data["payments"][2]["amount"] == "0.10"
 
     def test_add_payment_settlement_status_uses_settlemented_price(self):
         _ = ContractService.create_contract(

@@ -17,6 +17,8 @@ from typing import Any
 
 from django.utils import timezone
 
+from utils.payment_record import quantize_amount
+
 
 # 结算口径三态(与 ContractFSM 终态段一致,原 _recalc_paid_amounts 内联元组原样迁出)
 _SETTLEMENT_STATES = ("settlement_done", "final_check", "project_finished")
@@ -40,7 +42,7 @@ def build_payment_entry(
     return {
         "id": f"pay_{uuid.uuid4().hex[:12]}",
         "date": payment_date or timezone.now().strftime("%Y-%m-%d"),
-        "amount": str(amount),
+        "amount": str(quantize_amount(amount)),
         "description": description,
         "payment_method": payment_method,
         "status": status,
@@ -66,6 +68,22 @@ def sum_active_paid(payments: list[Any]) -> Decimal:
     return total
 
 
+def get_payment_ceiling(
+    contract_status: str,
+    settlemented_price: Decimal | None,
+    contract_amount: Decimal | None,
+) -> Decimal | None:
+    """付款上限(单一实现,DR-1,BF-235 发现 3-1)
+
+    结算三态且有结算价 → settlemented_price;否则 contract_amount。
+    返回 None 表示无定义上限(合同金额未录入),调用方跳过上限校验。
+    falsy 口径与 calculate_amount_unpaid 一致(settlemented_price=0 视同未设)。
+    """
+    if contract_status in _SETTLEMENT_STATES and settlemented_price:
+        return settlemented_price
+    return contract_amount
+
+
 def calculate_amount_unpaid(
     contract_status: str,
     settlemented_price: Decimal | None,
@@ -78,6 +96,5 @@ def calculate_amount_unpaid(
     结算价 - 已付;否则合同金额 - 已付(合同金额 None 视同 0,与现行
     ``(contract_amount or 0)`` 口径等价)。
     """
-    if contract_status in _SETTLEMENT_STATES and settlemented_price:
-        return settlemented_price - amount_paid
-    return (contract_amount or Decimal("0")) - amount_paid
+    ceiling = get_payment_ceiling(contract_status, settlemented_price, contract_amount)
+    return (ceiling or Decimal("0")) - amount_paid

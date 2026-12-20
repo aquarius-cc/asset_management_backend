@@ -19,6 +19,7 @@ from apps.assetmanagement.services.contract_payment_audit import (
     log_payment_batch_summary,
     log_payment_deleted,
 )
+from apps.assetmanagement.services.contract_payment_guard import validate_payment_ceiling
 from apps.assetmanagement.services.payment_record import (
     build_payment_entry as _build_payment_entry,
 )
@@ -33,7 +34,7 @@ from core.audit_service import GenericAuditService
 from core.batch_mixins import BatchOperationMixin, ensure_batch_size
 from core.constants import MAX_BATCH_SIZE
 from core.exceptions import AppValidationError, ResourceConflictError, re_raise_or_map_integrity_error
-from utils.payment_record import parse_text_payment_records
+from utils.payment_record import parse_text_payment_records, quantize_amount
 
 
 def _parse_paid_record(raw: str | None) -> dict[str, Any]:
@@ -186,6 +187,7 @@ class ContractService:
         # 而非模型默认值 0(字段 help_text 明写「自动计算」)。此前该分支被关在 if 内,
         # 导致新建合同在首次付款之前 amount_unpaid 恒为 0,属 D1 同源的反规范化分叉。
         _recalc_paid_amounts(contract)
+        validate_payment_ceiling(contract)
         contract.save(update_fields=["amount_paid", "amount_unpaid", "updated_at"])
 
         GenericAuditService.log_create(
@@ -249,6 +251,10 @@ class ContractService:
         except Contract.DoesNotExist:
             raise AppValidationError(detail=f"合同 {contract_code} 不存在", error_code="CONTRACT_NOT_FOUND")
 
+        # 【BF-235 发现 3-2】入口统一量化(ROUND_HALF_UP 2 位),先于 <=0 判断——
+        # 否则 0.004 穿过 >0 检查后被存成 "0.00";量化后 0.004→0.00 正确拒绝。
+        # HTTP 面已被序列化器 DecimalField(12,2) 拦截,此处为程序化调用纵深防御。
+        amount = quantize_amount(amount)
         if amount <= 0:
             raise AppValidationError(detail="付款金额必须大于0", error_code="INVALID_PAYMENT_AMOUNT")
 
@@ -264,6 +270,7 @@ class ContractService:
         entry = current_data["payments"][-1]
         contract.paid_record = json.dumps(current_data, ensure_ascii=False)
         _recalc_paid_amounts(contract)
+        validate_payment_ceiling(contract)
 
         # 【BF-092/I-4】收敛为定向写字段,消除全字段回写并发风险
         contract.save(update_fields=["paid_record", "amount_paid", "amount_unpaid", "updated_at"])

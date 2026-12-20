@@ -42,7 +42,8 @@ class TestBuildPaymentEntry:
         entry = build_payment_entry(Decimal("100.005"), "desc")
         assert entry["id"].startswith("pay_")
         assert len(entry["id"]) == len("pay_") + 12
-        assert entry["amount"] == "100.005"
+        # BF-235 决策⑤：build_payment_entry 量化 ROUND_HALF_UP 2 位，100.005 → 100.01
+        assert entry["amount"] == "100.01"
         assert "operator" not in entry
 
     def test_field_defaults(self):

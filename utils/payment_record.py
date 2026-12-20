@@ -22,6 +22,16 @@ from django.utils import timezone
 _TEXT_PAYMENT_PATTERN = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}): 付款 ([\d.]+) 元(?: - (.+)?)?")
 
 
+def quantize_amount(value: Decimal) -> Decimal:
+    """金额统一量化到 2 位小数(ROUND_HALF_UP,DR-1 单一实现)
+
+    BF-235:文本回填(:47 原内联量化)与 add_payment_record 入口、
+    build_payment_entry 明细构造共用同一实现。先例口径见
+    parse_text_payment_records docstring:1000.005 → 1000.01。
+    """
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def parse_text_payment_records(text: str) -> list[dict[str, Any]]:
     """解析纯文本支付记录为结构化列表。
 
@@ -44,7 +54,7 @@ def parse_text_payment_records(text: str) -> list[dict[str, Any]]:
     for timestamp, amount_raw, description in _TEXT_PAYMENT_PATTERN.findall(text):
         try:
             naive_dt = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S")
-            amount = Decimal(amount_raw).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            amount = quantize_amount(Decimal(amount_raw))
         except (ValueError, ArithmeticError):
             # 非法日历时间(strptime ValueError)或畸形金额(Decimal InvalidOperation ⊂ ArithmeticError):
             # 跳过该行,与旧 0010 的 float+ValueError 跳行口径一致

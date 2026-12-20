@@ -129,7 +129,7 @@ class TestNotificationListFilters:
         assert resp.data["data"]["count"] == 2
 
     def test_is_read_false_filter(self):
-        """is_read=false → 仅未读(非 true 值均按未读, 与历史行为一致)"""
+        """is_read=false → 仅未读(D-7 收口: false 走 BooleanField 词表, 断言与历史一致)"""
         _create_notifications("EMP020", 3, is_read=False)
         _create_notifications("EMP020", 2, is_read=True)
         resp = self.client.get(ENDPOINT, {"is_read": "false"})
@@ -179,3 +179,50 @@ class TestNotificationListFilters:
         assert resp.data["data"]["count"] == 2
         own_ids = set(Notification.objects.filter(recipient_jobcode="EMP020").values_list("id", flat=True))
         assert {item["id"] for item in resp.data["data"]["results"]} <= own_ids
+
+    def test_is_read_one_literal_selects_read(self):
+        """is_read=1 → 仅已读(D-7: BooleanField 词表含 '1', 旧实现恒返回未读)"""
+        _create_notifications("EMP020", 3, is_read=False)
+        _create_notifications("EMP020", 2, is_read=True)
+        resp = self.client.get(ENDPOINT, {"is_read": "1"})
+        assert resp.status_code == 200
+        assert resp.data["data"]["count"] == 2
+
+    def test_is_read_invalid_literal_returns_400(self):
+        """is_read=maybe → 400(code=400), 旧实现静默按未读处理"""
+        _create_notifications("EMP020", 3, is_read=False)
+        resp = self.client.get(ENDPOINT, {"is_read": "maybe"})
+        assert resp.status_code == 400
+        assert resp.data["code"] == 400
+
+    def test_is_read_null_literal_returns_400(self):
+        """is_read=null → 400(allow_null=False, 'null' 属 NULL_VALUES 但不放行)"""
+        _create_notifications("EMP020", 3, is_read=False)
+        resp = self.client.get(ENDPOINT, {"is_read": "null"})
+        assert resp.status_code == 400
+        assert resp.data["code"] == 400
+
+    def test_is_read_blank_value_means_no_filter(self):
+        """is_read=(空串) → 视为未传, 不过滤(旧实现按未读处理)"""
+        _create_notifications("EMP020", 3, is_read=False)
+        _create_notifications("EMP020", 2, is_read=True)
+        resp = self.client.get(ENDPOINT, {"is_read": ""})
+        assert resp.status_code == 200
+        assert resp.data["data"]["count"] == 5
+
+
+@pytest.mark.django_db
+class TestNotificationUnreadCount:
+    """unread-count 回归守卫(D-7: is_read 由字符串改布尔后计数不得漂移)"""
+
+    def setup_method(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(auth_username="EMP020", password=TEST_PASSWORD)
+        self.client.force_authenticate(user=self.user)
+
+    def test_unread_count_unchanged(self):
+        _create_notifications("EMP020", 3, is_read=False)
+        _create_notifications("EMP020", 2, is_read=True)
+        resp = self.client.get("/api/v1/notifications/unread-count/")
+        assert resp.status_code == 200
+        assert resp.data["data"]["count"] == 3

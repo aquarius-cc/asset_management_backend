@@ -8,16 +8,44 @@
 - POST /api/notifications/read-all/ — 全部标记已读
 """
 
+from typing import NotRequired, TypedDict, cast
+
 from rest_framework import permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.notification.selectors import NotificationSelector
-from apps.notification.serializers import NotificationSerializer
+from apps.notification.serializers import NotificationQuerySerializer, NotificationSerializer
 from apps.notification.services import mark_all_notifications_read, mark_notification_read
 from core.pagination import CustomPageNumberPagination
 from utils.response_utils import error_response, success_response
+
+
+class _NotificationFilters(TypedDict):
+    """notification_list 查询参数归一化结果(D-7 收口)
+
+    - is_read: 布尔或 None(None = 不过滤); 键恒存在(Serializer 侧 default=None)
+    - 其余三项 NotRequired(View 侧已滤掉空串, 缺省即不参与过滤)
+    """
+
+    is_read: bool | None
+    notification_type: NotRequired[str]
+    priority: NotRequired[str]
+    keyword: NotRequired[str]
+
+
+def _parse_notification_filters(request: Request) -> _NotificationFilters:
+    """解析并归一化查询参数(D-7 收口: 归一化唯一入口 = Serializer)
+
+    空串过滤是 BooleanField 的承重屏障: '' ∈ BooleanField.NULL_VALUES 且
+    allow_null=False, 不过滤则 "?is_read=" 会判 invalid → 400; 而"全部"语义
+    本就是不传参, 故此处按"未传"处理。
+    """
+    raw = {key: value for key, value in request.query_params.items() if value != ""}
+    serializer = NotificationQuerySerializer(data=raw)
+    serializer.is_valid(raise_exception=True)
+    return cast(_NotificationFilters, dict(serializer.validated_data))
 
 
 @api_view(["GET"])
@@ -25,12 +53,13 @@ from utils.response_utils import error_response, success_response
 def notification_list(request: Request) -> Response:
     """获取当前用户通知列表(分页信封, P1-02 重构)"""
     jobcode = request.user.auth_username  # type: ignore[union-attr]
+    filters = _parse_notification_filters(request)
     queryset = NotificationSelector.list_for_user(
         jobcode,
-        is_read=request.query_params.get("is_read"),
-        notification_type=request.query_params.get("notification_type"),
-        priority=request.query_params.get("priority"),
-        keyword=request.query_params.get("keyword"),
+        is_read=filters.get("is_read"),
+        notification_type=filters.get("notification_type"),
+        priority=filters.get("priority"),
+        keyword=filters.get("keyword"),
     )
 
     # 统一分页格式: data 为 {count,total_pages,page,page_size,next,previous,results}
@@ -53,7 +82,7 @@ def unread_count(request: Request) -> Response:
     """获取当前用户未读通知数量"""
     jobcode = request.user.auth_username  # type: ignore[union-attr]
     # AUD-52: 查询收敛 Selector(含 is_deleted 过滤), 不再直查 ORM
-    count = NotificationSelector.list_for_user(jobcode, is_read="false").count()
+    count = NotificationSelector.list_for_user(jobcode, is_read=False).count()
     return success_response(data={"count": count})
 
 

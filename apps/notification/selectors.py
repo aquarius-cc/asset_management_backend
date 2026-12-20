@@ -11,7 +11,7 @@
 
     qs = NotificationSelector.list_for_user(
         "EMP020",
-        is_read="true",
+        is_read=True,
         notification_type="system",
         priority="high",
         keyword="资产",
@@ -32,22 +32,22 @@ class NotificationSelector:
 
     参数说明:
     - recipient_jobcode: 接收人工号(登录身份 auth_username)
-    - is_read: 原始查询串, "true"(忽略大小写)视为已读筛选, 其余值视为未读
-      (与 P1-02 重构前 View 层行为逐字一致)
+    - is_read: 已归一化 bool(None = 不过滤); 字符串解析是 Serializer 职责(DR-1),
+      Selector 只认真 bool
     - notification_type / priority: 精确匹配, 空值跳过
     - keyword: 标题/内容模糊匹配, 空串跳过
     - 排序由 Notification.Meta.ordering(["-created_at"]) 兜底, 分页结果稳定
 
     Example:
         >>> from apps.notification.selectors import NotificationSelector
-        >>> qs = NotificationSelector.list_for_user("EMP020", is_read="true")
+        >>> qs = NotificationSelector.list_for_user("EMP020", is_read=True)
     """
 
     @staticmethod
     def list_for_user(
         recipient_jobcode: str,
         *,
-        is_read: str | None = None,
+        is_read: bool | None = None,
         notification_type: str | None = None,
         priority: str | None = None,
         keyword: str | None = None,
@@ -56,7 +56,7 @@ class NotificationSelector:
         queryset = Notification.objects.filter(recipient_jobcode=recipient_jobcode, is_deleted=False)
 
         if is_read is not None:
-            queryset = queryset.filter(is_read=is_read.lower() == "true")
+            queryset = queryset.filter(is_read=is_read)
 
         if notification_type:
             queryset = queryset.filter(notification_type=notification_type)

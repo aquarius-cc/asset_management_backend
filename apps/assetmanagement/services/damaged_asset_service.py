@@ -160,10 +160,10 @@ class DamagedAssetService:
                 error_code="INVALID_APPROVAL_STATUS",
             )
 
-        # 更新审批状态
+        # 更新审批状态(BF-240: 定向写,非审批字段不被全量回写覆盖)
         damaged_asset.approval_status = DamagedAsset.ApprovalStatus.APPROVED
         damaged_asset.approver = EmployeeSelector.get_employee_by_jobcode(approver_jobcode)
-        damaged_asset.save()
+        damaged_asset.save(update_fields=["approval_status", "approver", "updated_at"])
 
         # 创建报废记录
         waste_asset = WasteAsset.objects.create(
@@ -276,10 +276,10 @@ class DamagedAssetService:
                 error_code="INVALID_APPROVAL_STATUS",
             )
 
-        # 更新审批状态
+        # 更新审批状态(BF-240: 定向写,非审批字段不被全量回写覆盖)
         damaged_asset.approval_status = DamagedAsset.ApprovalStatus.REJECTED
         damaged_asset.approver = EmployeeSelector.get_employee_by_jobcode(approver_jobcode)
-        damaged_asset.save()
+        damaged_asset.save(update_fields=["approval_status", "approver", "updated_at"])
 
         # 根据 original_status 回退状态(业务约束 §三.5: 审批拒绝回退申请前状态)
         asset = Asset.objects.select_for_update().get(pk=damaged_asset.asset_recordcode.pk)  # type: ignore[union-attr]

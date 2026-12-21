@@ -1,10 +1,12 @@
 """待报废资产管理服务测试"""
 
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.db import IntegrityError
 from django.test import TestCase as DjangoTestCase
+from django.utils import timezone
 
 from apps.assetmanagement.models import (
     Asset,
@@ -882,3 +884,68 @@ class TestRevertTargetSelfHeal:
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "recycled_pending"
+
+
+@pytest.fixture
+def stale_sheet(monkeypatch):
+    """锁内实例携带仅内存、未持久化的陈旧值(模拟读后被无锁写入)"""
+    original = DamagedAssetSelector.get_asset_recordcode_for_update
+
+    def hook(*args, **kwargs):
+        obj = original(*args, **kwargs)
+        obj.damaged_asset_description = "陈旧值"  # 仅内存态,DB 未变
+        return obj
+
+    monkeypatch.setattr(DamagedAssetSelector, "get_asset_recordcode_for_update", hook)
+
+
+@pytest.mark.django_db
+class TestApprovalWriteScope:
+    """BF-240: approve/reject 审批写集收窄为 update_fields 定向写,非审批字段不被全量回写覆盖"""
+
+    def test_approve_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet):
+        sheet = DamagedAsset.objects.create(
+            asset_recordcode=asset_damaged,
+            damaged_asset_number=1,
+            approval_status="pending",
+            original_status="broken",
+            damaged_asset_description="已持久化的报废原因",
+        )
+        DamagedAssetService.approve_asset_recordcode(
+            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+        )
+        sheet.refresh_from_db()
+        assert sheet.damaged_asset_description == "已持久化的报废原因"
+        assert sheet.approval_status == DamagedAsset.ApprovalStatus.APPROVED
+        assert sheet.approver_id == user.recordcode
+
+    def test_approve_refreshes_updated_at(self, asset_damaged, user):
+        sheet = DamagedAsset.objects.create(
+            asset_recordcode=asset_damaged,
+            damaged_asset_number=1,
+            approval_status="pending",
+            original_status="broken",
+        )
+        old_ts = timezone.now() - timedelta(days=1)
+        DamagedAsset.objects.filter(pk=sheet.pk).update(updated_at=old_ts)  # 绕过 auto_now 造旧值
+        DamagedAssetService.approve_asset_recordcode(
+            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+        )
+        sheet.refresh_from_db()
+        assert sheet.updated_at > old_ts
+
+    def test_reject_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet):
+        sheet = DamagedAsset.objects.create(
+            asset_recordcode=asset_damaged,
+            damaged_asset_number=1,
+            approval_status="pending",
+            original_status="broken",
+            damaged_asset_description="已持久化的报废原因",
+        )
+        DamagedAssetService.reject_asset_recordcode(
+            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+        )
+        tombstone = DamagedAsset.all_objects.get(pk=sheet.pk)  # reject 软删后查墓碑
+        assert tombstone.damaged_asset_description == "已持久化的报废原因"
+        assert tombstone.approval_status == DamagedAsset.ApprovalStatus.REJECTED
+        assert tombstone.approver_id == user.recordcode

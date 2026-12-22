@@ -34,6 +34,15 @@ class ContractBatchCreateItemSerializer(serializers.Serializer):  # type: ignore
     amount_paid = serializers.DecimalField(
         max_digits=12, decimal_places=2, required=False, help_text="期初已付金额(保存时转为一条已通过的付款记录)"
     )
+    # 【审查发现 3-1】前端导入模板与合同表单一直构造这三键,但本序列化器此前未声明,
+    # DRF 对未声明键静默丢弃 ——「结算价格/初验日期/终验日期」列填了不落库。补上后由
+    # ContractService.create_contract 经 create(**contract_data) 直接透传落库。
+    # 三字段模型均 blank=True/null=True,故 allow_null=True 与「空白日期归一 null」前端契约对齐。
+    settlemented_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, help_text="最终结算金额(元)"
+    )
+    initial_check_date = serializers.DateField(required=False, allow_null=True, help_text="初步验收日期")
+    final_check_date = serializers.DateField(required=False, allow_null=True, help_text="最终验收日期")
     contract_type = serializers.ChoiceField(
         choices=[
             ("tender_procurement", "招标采购合同"),

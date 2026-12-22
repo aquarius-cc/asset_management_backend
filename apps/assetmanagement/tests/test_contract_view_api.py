@@ -17,6 +17,7 @@
 """
 
 import json
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -292,6 +293,68 @@ class TestContractViewSet:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["data"]["amount_paid"] == "3000.00"
         assert response.data["data"]["amount_unpaid"] == "7000.00"
+
+    def test_batch_create_settlement_and_check_dates_persist(self, admin_authenticated_client):
+        """审查发现 3-1:批量创建落库并回显结算价格/初验日期/终验日期"""
+        url = reverse("contracts-batch-create")
+        data = {
+            "items": [
+                {
+                    "contract_code": "BATCH-FULL-001",
+                    "contract_name": "三字段齐全合同",
+                    "contract_amount": "50000.00",
+                    "contract_status": "purchasing",
+                    "contract_type": "service",
+                    "contract_start_date": "2026-01-05",
+                    "amount_paid": 0,
+                    "settlemented_price": "28000.00",
+                    "initial_check_date": "2026-01-10",
+                    "final_check_date": "2026-01-20",
+                },
+            ]
+        }
+        response = admin_authenticated_client.post(url, data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["data"]["success_count"] == 1
+        item = response.data["data"]["success_items"][0]
+        assert item["settlemented_price"] == "28000.00"
+        assert item["initial_check_date"] == "2026-01-10"
+        assert item["final_check_date"] == "2026-01-20"
+        contract = Contract.objects.get(contract_code="BATCH-FULL-001")
+        assert contract.settlemented_price == Decimal("28000.00")
+        assert contract.initial_check_date == date(2026, 1, 10)
+        assert contract.final_check_date == date(2026, 1, 20)
+
+    def test_batch_create_settlement_and_check_dates_explicit_null(self, admin_authenticated_client):
+        """审查发现 3-1:三字段显式 JSON null 须放行落库为 None(allow_null 回归屏障)"""
+        url = reverse("contracts-batch-create")
+        data = {
+            "items": [
+                {
+                    "contract_code": "BATCH-NULL-001",
+                    "contract_name": "三字段显式空合同",
+                    "contract_amount": "10000.00",
+                    "contract_status": "purchasing",
+                    "contract_type": "service",
+                    "contract_start_date": "2026-01-05",
+                    "amount_paid": 0,
+                    "settlemented_price": None,
+                    "initial_check_date": None,
+                    "final_check_date": None,
+                },
+            ]
+        }
+        response = admin_authenticated_client.post(url, data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["data"]["success_count"] == 1
+        item = response.data["data"]["success_items"][0]
+        assert item["settlemented_price"] is None
+        assert item["initial_check_date"] is None
+        assert item["final_check_date"] is None
+        contract = Contract.objects.get(contract_code="BATCH-NULL-001")
+        assert contract.settlemented_price is None
+        assert contract.initial_check_date is None
+        assert contract.final_check_date is None
 
     def test_update_contract_amount_paid_is_read_only(self, admin_authenticated_client, contract):
         """Q-B:Update 入口三字段全只读,直写应被拒绝而非静默生效"""

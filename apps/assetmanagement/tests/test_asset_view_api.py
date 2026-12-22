@@ -250,6 +250,92 @@ class TestAssetViewSet:
         response = authenticated_client.get(url, {"asset_name": asset.asset_name})
         assert response.status_code == status.HTTP_200_OK
 
+
+@pytest.mark.django_db
+class TestCombineSearchBF239View:
+    """[BF-239] combine_search 端点级收口（View 白名单 + selector 转换链路）。
+
+    红测基线：asset_storage 参数现状经白名单入 exact_filters → FieldError 500；
+    __in / asset_storage_name / asset_contract_code / asset_type_category 静默丢弃。
+    """
+
+    def test_storage_param_no_longer_500(self, admin_authenticated_client, asset, storage):
+        """asset_storage 有效编码：200 且只含该仓库资产（原实现必 500）"""
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_storage": storage.storage_code})
+        assert response.status_code == status.HTTP_200_OK
+        codes = [r["asset_code"] for r in response.data["data"]["results"]]
+        assert asset.asset_code in codes
+
+    def test_status_in_filters_excluded_statuses(self, admin_authenticated_client, asset, storage, asset_type):
+        """asset_current_status__in 排除不可报废状态（报废申请表单契约）"""
+        from apps.assetmanagement.tests.factories import AssetFactory
+
+        AssetFactory(
+            asset_code="A-BF239-STORED",
+            asset_name="BF239在库资产",
+            asset_storage_recordcode=storage,
+            asset_type_recordcode=asset_type,
+            asset_current_status="in_store",
+        )
+        AssetFactory(
+            asset_code="A-BF239-SCRAPPED",
+            asset_name="BF239已报废资产",
+            asset_storage_recordcode=storage,
+            asset_type_recordcode=asset_type,
+            asset_current_status="scrapped",
+        )
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(
+            url,
+            {"asset_current_status__in": "in_use,recycled_pending,broken,lost"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        codes = [r["asset_code"] for r in response.data["data"]["results"]]
+        assert "A-BF239-STORED" not in codes
+        assert "A-BF239-SCRAPPED" not in codes
+
+    def test_status_in_all_invalid_returns_empty(self, admin_authenticated_client, asset):
+        """__in 全非法值：fail-closed 空集（不退化全量）"""
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_current_status__in": "not-a-status,also-bad"})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["data"]["results"] == []
+
+    def test_status_in_whitespace_only_not_filter(self, admin_authenticated_client, asset):
+        """__in 空白：不参与过滤（与缺失同语义，非 fail-closed）"""
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_current_status__in": "  ,  "})
+        assert response.status_code == status.HTTP_200_OK
+        # 空白 __in 不参与过滤 → 无任何有效条件 → combine_search 空集守卫
+        assert response.data["data"]["results"] == []
+
+    def test_storage_name_fuzzy_param_consumed(self, admin_authenticated_client, asset):
+        """asset_storage_name 模糊键：按仓库名称命中（原白名单静默丢弃）"""
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_storage_name": "测试仓库"})
+        assert response.status_code == status.HTTP_200_OK
+        codes = [r["asset_code"] for r in response.data["data"]["results"]]
+        assert asset.asset_code in codes
+
+    def test_contract_code_exact_param_consumed(self, admin_authenticated_client, asset, contract):
+        """asset_contract_code 精确键：转换后命中（原白名单静默丢弃）"""
+        asset.asset_contract_recordcode = contract
+        asset.save(update_fields=["asset_contract_recordcode"])
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_contract_code": contract.contract_code})
+        assert response.status_code == status.HTTP_200_OK
+        codes = [r["asset_code"] for r in response.data["data"]["results"]]
+        assert asset.asset_code in codes
+
+    def test_type_category_param_consumed(self, admin_authenticated_client, asset):
+        """5-3：asset_type_category 经 View 放行后生效（selector 已实现仅差白名单）"""
+        url = reverse("assets-combine-search")
+        response = admin_authenticated_client.get(url, {"asset_type_category": "AT001"})
+        assert response.status_code == status.HTTP_200_OK
+        codes = [r["asset_code"] for r in response.data["data"]["results"]]
+        assert asset.asset_code in codes
+
     def test_search_assets(self, authenticated_client, asset):
         url = reverse("assets-search-assets")
         response = authenticated_client.get(url, {"keyword": asset.asset_name})

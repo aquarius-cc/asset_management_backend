@@ -24,6 +24,7 @@ from django.db import transaction
 
 from apps.assetmanagement.models import Asset, AssetOperationLog
 from apps.assetmanagement.selectors.operation_log_selector import OperationLogSelector
+from core.audit_sanitizer import mask_sensitive_snapshot
 
 
 logger = logging.getLogger(__name__)
@@ -129,8 +130,12 @@ class OperationLogService:
         _validate_operation_params(operation_type, asset_code)
 
         # 审计快照写入前统一归一化为 JSON 安全类型(幂等,DR-1)
-        before_data = _to_json_safe(before_data) if before_data else before_data
-        after_data = _to_json_safe(after_data) if after_data else after_data
+        # [BF-238/发现1] 归一后过 OC-3 唯一脱敏收口(与 GenericAuditService.log_operation
+        # 同口径,DR-1):登记 PII(当前仅 employee_phone)落库即掩码。asset_purchase_price
+        # 刻意不入 maskers——管理员需审计真实前后价格,读侧泄漏由序列化器 to_representation
+        # 按角色门控解决(core/field_visibility)。mask_phone_number 幂等,重复调用安全。
+        before_data = _to_json_safe(mask_sensitive_snapshot(before_data)) if before_data else before_data
+        after_data = _to_json_safe(mask_sensitive_snapshot(after_data)) if after_data else after_data
 
         return _insert_operation_log(
             asset_code=asset_code,

@@ -457,3 +457,79 @@ class TestCombineSearch:
         """仅精确条件：命中"""
         qs = AssetSelector.combine_search({}, {"asset_type": "AT001"})
         assert qs.filter(pk=asset.pk).exists()
+
+
+@pytest.mark.django_db
+class TestCombineSearchBF239:
+    """[BF-239] combine_search 收口：__in 状态过滤、asset_storage 500 修复、别名键、5-3。
+
+    红测基线（实现前预期失败面）：
+    - asset_storage 经 _apply_exact_filters 直传模型不存在的字段 → FieldError(500)
+    - asset_current_status__in / asset_storage_name / asset_contract_code /
+      asset_type_category 经 View 白名单静默丢弃 → 参数无效（全量或 400 语义失真）
+    """
+
+    def test_storage_exact_hit(self, asset, storage):
+        """asset_storage 有效编码：转换 recordcode 后命中该仓库资产（原实现必 500）"""
+        qs = AssetSelector.combine_search({}, {"asset_storage": storage.storage_code})
+        assert qs.filter(pk=asset.pk).exists()
+
+    def test_storage_exact_miss_returns_none(self, asset):
+        """asset_storage 未知编码：fail-closed 空集（与 asset_type 分支同构）"""
+        qs = AssetSelector.combine_search({}, {"asset_storage": "NO-SUCH-STORAGE"})
+        assert qs.count() == 0
+
+    def test_status_in_hit(self, asset):
+        """asset_current_status__in 列表命中指定状态"""
+        qs = AssetSelector.combine_search({}, {"asset_current_status__in": ["in_store", "in_use"]})
+        assert qs.filter(pk=asset.pk).exists()
+
+    def test_status_in_miss_returns_none(self, asset):
+        """asset_current_status__in 不含资产实际状态：空集"""
+        qs = AssetSelector.combine_search({}, {"asset_current_status__in": ["in_use", "broken"]})
+        assert qs.count() == 0
+
+    def test_status_in_combined_with_fuzzy(self, asset):
+        """__in 与模糊条件 AND 组合命中"""
+        qs = AssetSelector.combine_search({"asset_name": "测试"}, {"asset_current_status__in": ["in_store"]})
+        assert qs.filter(pk=asset.pk).exists()
+
+    def test_storage_name_fuzzy_hit(self, asset):
+        """asset_storage_name 模糊侧别名：按仓库名称 icontains 命中"""
+        qs = AssetSelector.combine_search({"asset_storage_name": "测试仓库"}, {})
+        assert qs.filter(pk=asset.pk).exists()
+
+    def test_contract_code_exact_hit(self, asset, contract):
+        """asset_contract_code 精确侧：ContractSelector 转换 recordcode 后命中"""
+        asset.asset_contract_recordcode = contract
+        asset.save(update_fields=["asset_contract_recordcode"])
+        qs = AssetSelector.combine_search({}, {"asset_contract_code": contract.contract_code})
+        assert qs.filter(pk=asset.pk).exists()
+
+    def test_contract_code_exact_miss_returns_none(self, asset):
+        """asset_contract_code 未知编码：fail-closed 空集"""
+        qs = AssetSelector.combine_search({}, {"asset_contract_code": "NO-SUCH-CONTRACT"})
+        assert qs.count() == 0
+
+    def test_contract_fuzzy_and_exact_coexist(self, asset, contract):
+        """[BF-239] asset_contract（模糊 icontains）与 asset_contract_code（精确转换）
+        两键并存不互斥、同传为 AND 且各自语义独立（防后人误改合并；JSDoc 留痕的测试锚）。
+
+        构造：资产合同编码 = "CT-FULL-001"。模糊键传前缀 "CT-FULL"（icontains 命中），
+        精确键传全码（recordcode 转换命中）→ AND 双命中。再把精确键改为不匹配全码的
+        另一合同编码 → AND 之一 miss → 空集（证明两键独立参与，非互相覆盖）。
+        """
+        asset.asset_contract_recordcode = contract
+        asset.save(update_fields=["asset_contract_recordcode"])
+        # 双键同传且都命中：AND 交集保留该资产
+        qs = AssetSelector.combine_search(
+            {"asset_contract": contract.contract_code[:6]},
+            {"asset_contract_code": contract.contract_code},
+        )
+        assert qs.filter(pk=asset.pk).exists()
+        # 精确键换成不存在的编码：AND 之一 miss → 空集（两键独立，模糊命中不兜底）
+        qs_miss = AssetSelector.combine_search(
+            {"asset_contract": contract.contract_code[:6]},
+            {"asset_contract_code": "NO-SUCH-CONTRACT"},
+        )
+        assert qs_miss.count() == 0

@@ -1,0 +1,140 @@
+"""[C 批/5-4] 三查询 action 的共享 @extend_schema 声明常量。
+
+【为什么需要】三 action 运行时手工读 request.query_params、不跑 filter_queryset，
+ spectacular 的自动发现对它们产出「零参数 + 单对象 AssetDetail 响应」——与运行时
+（消费多键、返回分页列表）双向失真（审查报告 5-4）。本模块把「文档声明」钉到与
+运行时一致，并由 core/tests/test_asset_openapi_contract.py 双向护栏锁定。
+
+【单源约束（DR-1）】combine_search 参数集从 selectors/combine_search_params 的
+FIELD_FILTER_KEYS / EXACT_FILTER_KEYS / STATUS_IN_KEY 生成——View 运行时消费与
+文档声明共用同一白名单，增删参数只改 combine_search_params 一处。
+
+【三条硬约束（BF-049/BF-050 教训）】
+1. filters=False：三 action 不跑 filter_queryset，自动 FilterSet/Search/Ordering
+   发现会产出幽灵参数（get_asset_by_name 基线 :1853-1905 反例实证）。
+2. 禁 ForceFilterDiscoverySchema：该机制只开 filter_backends 发现，对本类手工
+   读参 action 同样产出幽灵参数。
+3. 不手写信封：分页响应经 CustomPageNumberPagination.get_paginated_response_schema
+   自带 code/message/data 全信封（core/pagination.py:85-109），envelope_postprocessor
+   对已信封 schema 判跳过——手写会双重包裹。
+
+【per-action 序列化器映射（不可一刀切）】三 action 运行时序列化器不同：
+combine_search → AssetListSerializer（列表投影）；search / search_available →
+AssetDetailSerializer（详情投影，search_available 经 get_serializer_class 默认分支）。
+声明错投影 = 从「单对象失真」修成「投影失真」，仍违 OS-5。
+"""
+
+from collections.abc import Sequence
+from typing import Any
+
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+
+from apps.assetmanagement.models import Asset
+from apps.assetmanagement.selectors.combine_search_params import (
+    EXACT_FILTER_KEYS,
+    FIELD_FILTER_KEYS,
+    STATUS_IN_KEY,
+    VALID_ASSET_STATUSES,
+)
+from apps.assetmanagement.serializers import AssetDetailSerializer, AssetListSerializer
+
+
+#: 参数中文描述表（键 = 参数名）。模糊/精确语义与 combine_search_params 白名单对齐。
+_PARAM_DESCRIPTIONS: dict[str, str] = {
+    "asset_name": "资产名称（模糊匹配）",
+    "asset_specification": "资产规格（模糊匹配）",
+    "asset_brand": "资产品牌（模糊匹配）",
+    "asset_code": "资产编码（模糊匹配）",
+    "asset_contract": "合同编码（模糊匹配）",
+    "asset_contract_name": "合同名称（模糊匹配）",
+    "asset_storage_name": "仓库名称（模糊匹配，ScrapableAssetsSearch「仓库」搜索框）",
+    "asset_current_status": "资产当前状态（精确匹配，单值）",
+    "asset_type": "资产类型编码（精确匹配，类型代码或 recordcode 自动转换）",
+    "asset_type_category": "资产分类（精确匹配，经 AssetType 分类展开）",
+    "asset_storage": "仓库编码（精确匹配，storage_code 转 FK recordcode）",
+    "asset_contract_code": "合同编码（精确匹配，contract_code 转 FK recordcode；与 asset_contract 模糊语义不同，两键并存不互斥）",
+    STATUS_IN_KEY: "多状态过滤（逗号分隔字符串，如 in_use,recycled_pending,broken,lost；非法值被丢弃，全非法时返回空集）",
+    "keyword": "关键词（宽口径模糊搜索）",
+    "status": "资产状态（精确匹配）",
+    "storage_code": "仓库编码（精确匹配）",
+    "contract_code": "合同编码（精确匹配）",
+}
+
+
+def _query_param(name: str, *, enum: Sequence[str] | None = None) -> OpenApiParameter:
+    """构造单个可选 query 参数声明（描述缺失时回落参数名，防 KeyError 静默）。
+
+    enum 显式传入时产出 OpenAPI enum 数组（如单值 asset_current_status 引
+    Asset.AssetStatus.values）；省略时 spectacular 只产裸 string（实测：裸 STR
+    声明不自动带 enum，与 filter_backends 自动发现的 ChoiceField 路径不同）。
+    """
+    return OpenApiParameter(
+        name=name,
+        type=OpenApiTypes.STR,
+        location=OpenApiParameter.QUERY,
+        description=_PARAM_DESCRIPTIONS.get(name, name),
+        required=False,
+        enum=list(enum) if enum is not None else None,
+    )
+
+
+def _combine_search_parameters() -> list[OpenApiParameter]:
+    """combine_search 参数集：从共享白名单单源生成（模糊侧 + 精确侧 + __in）。"""
+    return [
+        _query_param(name, enum=Asset.AssetStatus.values if name == "asset_current_status" else None)
+        for name in (*FIELD_FILTER_KEYS, *EXACT_FILTER_KEYS, STATUS_IN_KEY)
+    ]
+
+
+def build_combine_search_schema() -> dict[str, Any]:
+    """combine_search 的 @extend_schema 参数包（供 _asset_search_mixin 引用）。"""
+    return {
+        "filters": False,
+        "parameters": _combine_search_parameters(),
+        "responses": {200: AssetListSerializer(many=True)},
+    }
+
+
+def build_search_schema() -> dict[str, Any]:
+    """search 的 @extend_schema 参数包（5 个运行时消费键，asset_view 原 :238-242）。"""
+    return {
+        "filters": False,
+        "parameters": [
+            _query_param(name) for name in ("keyword", "status", "asset_type", "storage_code", "contract_code")
+        ],
+        "responses": {200: AssetDetailSerializer(many=True)},
+    }
+
+
+def build_search_available_schema() -> dict[str, Any]:
+    """search_available 的 @extend_schema 参数包（6 个手工消费键，Selector get_available_assets）。"""
+    return {
+        "filters": False,
+        "parameters": [
+            _query_param(name)
+            for name in (
+                "asset_code",
+                "asset_name",
+                "asset_specification",
+                "asset_brand",
+                "asset_contract_code",
+                "asset_contract_name",
+            )
+        ],
+        "responses": {200: AssetDetailSerializer(many=True)},
+    }
+
+
+#: 状态枚举权威源（供护栏测试对照；禁在声明里硬编码字面量）
+ASSET_STATUS_VALUES: tuple[str, ...] = tuple(Asset.AssetStatus.values)
+assert frozenset(ASSET_STATUS_VALUES) == VALID_ASSET_STATUSES, "状态枚举权威源与白名单模块漂移"
+
+# extend_schema 仅 re-export 供 mixin 引用（避免 mixin 重复导入 drf_spectacular）
+__all__ = [
+    "ASSET_STATUS_VALUES",
+    "build_combine_search_schema",
+    "build_search_available_schema",
+    "build_search_schema",
+    "extend_schema",
+]

@@ -44,6 +44,7 @@ from core.permissions import (
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
+from ._asset_search_mixin import AssetSearchActionMixin
 from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 
 
@@ -53,6 +54,7 @@ ASSET_STATUS_MAP = dict(Asset.ASSET_STATUS_CHOICES)
 class AssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
+    AssetSearchActionMixin,
     PurchasePriceExportColumnMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
@@ -218,54 +220,8 @@ class AssetViewSet(  # type: ignore[misc]
         serializer = self.get_serializer(assets, many=True)
         return success_response(data=serializer.data)
 
-    @action(detail=False, methods=["get"], url_path="combine_search")
-    def combine_search(self, request: Any) -> Response:
-        field_filters = {}
-        exact_filters = {}
-        for param in [
-            "asset_name",
-            "asset_specification",
-            "asset_brand",
-            "asset_code",
-            "asset_contract",
-            "asset_contract_name",
-        ]:
-            value = request.query_params.get(param, "").strip()
-            if value:
-                field_filters[param] = value
-        for param in ["asset_current_status", "asset_type", "asset_storage"]:
-            value = request.query_params.get(param, "").strip()
-            if value:
-                exact_filters[param] = value
-        assets = self._scoped(AssetSelector.combine_search(field_filters, exact_filters))
-        page = self.paginate_queryset(assets)
-        if page is not None:
-            serializer = AssetListSerializer(page, many=True, context={"request": request})
-            return self.get_paginated_response(serializer.data)
-        serializer = AssetListSerializer(assets, many=True, context={"request": request})
-        return success_response(data={"count": assets.count(), "results": serializer.data}, message="查询成功")
-
-    @action(detail=False, methods=["get"], url_path="search")
-    def search_assets(self, request: Any) -> Response:
-        keyword = request.query_params.get("keyword", "").strip() or None
-        status_filter = request.query_params.get("status", "").strip() or None
-        asset_type = request.query_params.get("asset_type", "").strip() or None
-        storage_code = request.query_params.get("storage_code", "").strip() or None
-        contract_code = request.query_params.get("contract_code", "").strip() or None
-        assets = AssetSelector.search_assets(
-            keyword=keyword,
-            status=status_filter,
-            asset_type=asset_type,
-            storage_code=storage_code,
-            contract_code=contract_code,
-            user=self.request.user,
-        )
-        page = self.paginate_queryset(assets)
-        if page is not None:
-            serializer = AssetDetailSerializer(page, many=True, context={"request": request})
-            return self.get_paginated_response(serializer.data)
-        serializer = AssetDetailSerializer(assets, many=True, context={"request": request})
-        return success_response(data={"count": assets.count(), "results": serializer.data}, message="查询成功")
+    # [C 批/5-4] combine_search / search / search_available 三查询 action 已迁至
+    # _asset_search_mixin.py（DR-5 行数红线 497/500；路由与 route name 不变）。
 
     @action(detail=False, methods=["get"], url_path="statistics")
     def statistics(self, request: Any) -> Response:
@@ -277,23 +233,7 @@ class AssetViewSet(  # type: ignore[misc]
         )
         return success_response(data=stats, message="查询成功")
 
-    @action(detail=False, methods=["get"], url_path="search_available")
-    def search_available(self, request: Any) -> Response:
-        available = AssetSelector.get_available_assets(
-            asset_code=request.query_params.get("asset_code"),
-            asset_name=request.query_params.get("asset_name"),
-            asset_specification=request.query_params.get("asset_specification"),
-            asset_brand=request.query_params.get("asset_brand"),
-            asset_contract_code=request.query_params.get("asset_contract_code"),
-            asset_contract_name=request.query_params.get("asset_contract_name"),
-            user=self.request.user,
-        )
-        page = self.paginate_queryset(available)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        serializer = self.get_serializer(available, many=True)
-        return success_response(data={"count": available.count(), "results": serializer.data})
+    # [C 批/5-4] search_available 已迁至 _asset_search_mixin.py（同上）。
 
     @extend_schema(
         deprecated=True,

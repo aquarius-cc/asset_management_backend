@@ -47,6 +47,33 @@ def _should_strip(request: Any) -> bool:
     return not can_view_asset_purchase_price(user)
 
 
+def should_strip_purchase_price(request: Any) -> bool:
+    """公开门控（BF-238）：供非序列化器层（如 to_representation）复用同一判定（DR-1）。
+
+    与 strip_purchase_price_fields / strip_nested_purchase_price 共享 _should_strip
+    单源——角色口径变化只改一处。无 request / 无 user / 已授权 → False（过声明保留）。
+    """
+    return _should_strip(request)
+
+
+def strip_purchase_price_from_snapshot(value: Any) -> Any:
+    """递归剔除审计快照 dict/list 中的采购单价键（BF-238 读侧门控专用）。
+
+    【与 core.audit_sanitizer.mask_sensitive_snapshot 的差异】后者只递归 Mapping
+    不递归 list；操作日志快照实测含 list 形态（BF-238 红测 fixture 实证），故本
+    helper 必须补 list 分支。非容器原样返回；幂等（已剔除值再剔结果不变）。
+
+    【为何读侧而非写侧】写侧剔除破坏管理员审计完整性（system_admin 需见真实前后
+    价格）；且单价是否入 OC-3 脱敏登记表仍 [待确认]。读侧按角色门控是 BF-237
+    口径①在日志快照面的延伸，不触碰落库数据。
+    """
+    if isinstance(value, dict):
+        return {k: strip_purchase_price_from_snapshot(v) for k, v in value.items() if k not in PURCHASE_PRICE_FIELDS}
+    if isinstance(value, list):
+        return [strip_purchase_price_from_snapshot(v) for v in value]
+    return value
+
+
 def strip_purchase_price_fields(serializer_instance: Any) -> None:
     """就地剔除 serializer_instance.fields 中的采购单价字段（原地修改，无返回值）。
 

@@ -24,7 +24,11 @@ from apps.assetmanagement.serializers.base_model_serializers import (
     StorageSerializer,
     StrictUnknownFieldMixin,
 )
-from core.field_visibility import strip_purchase_price_fields
+from core.field_visibility import (
+    should_strip_purchase_price,
+    strip_purchase_price_fields,
+    strip_purchase_price_from_snapshot,
+)
 from core.permissions import is_system_admin
 
 
@@ -454,6 +458,25 @@ class AssetOperationLogSerializer(serializers.ModelSerializer):  # type: ignore[
         request = self.context.get("request")
         if request is not None and not is_system_admin(request.user):
             self.fields.pop("ip_address", None)
+
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        """[BF-238] 非 system_admin 递归剥离 before_data/after_data 快照中的采购单价键。
+
+        为何在 to_representation 而非 __init__：before_data/after_data 是模型实例的
+        运行时 JSONField 值，构造期不存在，__init__ 只能控制声明字段（如上方
+        ip_address）。本方法对序列化结果做值级剔除，与 M-22 的字段级剔除互补。
+        context 委托机制同构（many=True 子实例经 root 可见），7 个日志读端点
+        （operation_log_views 6 视图 + asset_view logs action）均传 context，
+        一处改动全覆盖。无 request（spectacular 生成期）不剥离 → schema 基线零 diff。
+        写侧快照保持明文（管理员审计完整性；单价是否入 OC-3 表 [待确认]）。
+        """
+        data = super().to_representation(instance)
+        if not should_strip_purchase_price(self.context.get("request")):
+            return data
+        for field_name in ("before_data", "after_data"):
+            if field_name in data:
+                data[field_name] = strip_purchase_price_from_snapshot(data[field_name])
+        return data
 
     class Meta:
         model = AssetOperationLog

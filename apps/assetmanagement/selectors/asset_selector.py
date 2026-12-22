@@ -10,6 +10,8 @@ from typing import Any, TypeVar, cast
 from django.db.models import Count, Q, QuerySet, Sum
 
 from apps.assetmanagement.models import Asset, AssetOperationLog, AssetType, Contract, Storage
+from apps.assetmanagement.selectors.contract_selector import ContractSelector
+from apps.assetmanagement.selectors.storage_selector import StorageSelector
 from core.department_scope import build_asset_owned_department_q, get_department_codes_for_user
 
 
@@ -24,6 +26,12 @@ def _build_fuzzy_q(field_filters: dict[str, str]) -> Q | None:
         "asset_contract_name": "asset_contract_recordcode__contract_name",
         "asset_type": "asset_type_recordcode__type_code",
         "asset_storage": "asset_storage_recordcode__storage_code",
+        # [BF-239] ScrapableAssetsSearch 的「仓库」搜索框发的是仓库名称（自由文本，
+        # ScrapableAssetsSearch.vue:52-58），走模糊侧按名 icontains；与 asset_storage
+        # （精确编码，exact 侧转换分支）语义不同。asset_storage 虽在 combine_search
+        # 中成为死映射（View 只放行到 exact 侧），保留作防御回退——未来误加键时
+        # 防再次触发 FieldError。
+        "asset_storage_name": "asset_storage_recordcode__storage_name",
     }
 
     q_objects = [
@@ -39,7 +47,7 @@ def _build_fuzzy_q(field_filters: dict[str, str]) -> Q | None:
     return combined_q
 
 
-def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, str]) -> QuerySet[Asset]:
+def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, Any]) -> QuerySet[Asset]:
     """叠加精确过滤条件(AND)并处理 asset_type 双尝试与 category 分类展开
 
     找不到对应类型/分类时返回空集(避免全表返回误匹配)。
@@ -59,9 +67,33 @@ def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, str
 
         if asset_type:
             # 【修复】使用正确的字段名 asset_type_recordcode
-            exact_filters["asset_type_recordcode"] = asset_type.recordcode  # type: ignore[assignment]
+            exact_filters["asset_type_recordcode"] = asset_type.recordcode
         else:
             # 找不到对应类型,返回空集
+            return queryset.none()
+
+    # [BF-239] asset_storage 字段:前端传仓库编码(storage_code),需转换为 FK recordcode。
+    # 模型仅有 asset_storage_recordcode(models/asset.py:242),直接 filter(asset_storage=...)
+    # 会抛 FieldError(500,红测 test_storage_exact_hit 实证)。与 asset_type 分支同构(DR-1);
+    # 找不到仓库返回空集(fail-closed,与 asset_type 未命中口径一致)。
+    if exact_filters.get("asset_storage"):
+        storage_code = exact_filters.pop("asset_storage")
+        storage = StorageSelector.get_storage_by_code(storage_code)
+        if storage:
+            exact_filters["asset_storage_recordcode"] = storage.recordcode
+        else:
+            return queryset.none()
+
+    # [BF-239] asset_contract_code 字段:前端传合同编码,经 ContractSelector 转 FK recordcode。
+    # 与 get_available_assets 的 asset_contract_code 精确语义对齐(asset_selector.py:173/195-197
+    # 注释口径);找不到合同返回空集(fail-closed)。与 asset_contract(模糊侧 icontains)
+    # 两键并存不互斥,语义差异由 combine_search_params 白名单与 C 批 schema 声明锁定。
+    if exact_filters.get("asset_contract_code"):
+        contract_code = exact_filters.pop("asset_contract_code")
+        contract = ContractSelector.get_contract_by_code(contract_code)
+        if contract:
+            exact_filters["asset_contract_recordcode"] = contract.recordcode
+        else:
             return queryset.none()
 
     # asset_type_category 字段:通过 AssetType 关联查询
@@ -72,7 +104,7 @@ def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, str
             "recordcode", flat=True
         )
         if type_recordcodes:
-            exact_filters["asset_type_recordcode__in"] = list(type_recordcodes)  # type: ignore[assignment]
+            exact_filters["asset_type_recordcode__in"] = list(type_recordcodes)
         else:
             return queryset.none()
 
@@ -423,7 +455,7 @@ class AssetSelector:
         )
 
     @staticmethod
-    def combine_search(field_filters: dict[str, str], exact_filters: dict[str, str]) -> QuerySet[Asset]:
+    def combine_search(field_filters: dict[str, str], exact_filters: dict[str, Any]) -> QuerySet[Asset]:
         """
         多字段 AND 模糊搜索。
 

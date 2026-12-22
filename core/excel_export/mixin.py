@@ -68,6 +68,20 @@ class ExportExcelMixin:
         """
         return self.get_queryset()  # type: ignore[attr-defined]
 
+    def get_export_columns(self, request: Any) -> list[dict[str, Any]]:
+        """导出列口径钩子（默认返回类级声明，与引入前字节级一致）。
+
+        与 ``get_export_queryset`` 同构的引入范式（BF-047 先例）：默认实现**只**返回
+        ``self.export_columns``，**不得解引用 request**——``test_export_excel.py`` 的
+        ``_FakeView`` 以 ``request=None`` 调用 ``export_excel()``（:68/:76/:101），
+        解引用即炸。其余 10 个导出端点由此保持行为不变（DR-1）。
+
+        子类需按角色动态过滤列时覆写本方法（如 AssetViewSet 剔采购单价列，
+        BF-237 口径①），**不得**改类级 ``export_columns`` 声明本身——
+        ``core/tests/test_export_columns_contract.py:32`` 读类属性做字段可解析护栏。
+        """
+        return self.export_columns
+
     @extend_schema(**EXPORT_ACTION_SCHEMA)
     @action(detail=False, methods=["get"], url_path="export")
     def export_excel(self, request: Any) -> HttpResponseBase | Response:
@@ -75,6 +89,8 @@ class ExportExcelMixin:
 
         取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口
         完全一致；子类可覆写该钩子以对齐自身的列表口径。
+        导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级
+        ``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。
 
         支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受
         ``EXPORT_MAX_ROWS`` 兜底保护。
@@ -82,7 +98,7 @@ class ExportExcelMixin:
         try:
             return build_excel_export_response(
                 rows=self.get_export_queryset(),
-                columns=self.export_columns,
+                columns=self.get_export_columns(request),
                 filename=self.export_filename,
                 sheet_name=self.export_sheet_name,
                 params=getattr(request, "query_params", None),

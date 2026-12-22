@@ -1801,7 +1801,7 @@
         "/api/v1/assets/assets/export/": {
             "get": {
                 "operationId": "v1_assets_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -2670,7 +2670,7 @@
         "/api/v1/assets/broken-assets/export/": {
             "get": {
                 "operationId": "v1_assets_broken_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -3543,7 +3543,7 @@
         "/api/v1/assets/contracts/export/": {
             "get": {
                 "operationId": "v1_assets_contracts_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -4481,7 +4481,7 @@
         "/api/v1/assets/damaged-assets/export/": {
             "get": {
                 "operationId": "v1_assets_damaged_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -5046,7 +5046,7 @@
         "/api/v1/assets/found-assets/export/": {
             "get": {
                 "operationId": "v1_assets_found_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -5878,7 +5878,7 @@
         "/api/v1/assets/harddisk-sn/export/": {
             "get": {
                 "operationId": "v1_assets_harddisk_sn_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -6523,7 +6523,7 @@
         "/api/v1/assets/lost-assets/export/": {
             "get": {
                 "operationId": "v1_assets_lost_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -7722,7 +7722,7 @@
         "/api/v1/assets/out-assets/export/": {
             "get": {
                 "operationId": "v1_assets_out_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -8764,7 +8764,7 @@
         "/api/v1/assets/recycle-assets/export/": {
             "get": {
                 "operationId": "v1_assets_recycle_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -9279,7 +9279,7 @@
         "/api/v1/assets/repair-assets/export/": {
             "get": {
                 "operationId": "v1_assets_repair_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -10447,7 +10447,7 @@
         "/api/v1/assets/waste-assets/export/": {
             "get": {
                 "operationId": "v1_assets_waste_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -12928,7 +12928,7 @@
         "/api/v1/unregisteredassets/unregistered-assets/export/": {
             "get": {
                 "operationId": "v1_unregisteredassets_unregistered_assets_export_retrieve",
-                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
+                "description": "导出当前列表数据为 Excel。\n\n取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口\n完全一致；子类可覆写该钩子以对齐自身的列表口径。\n导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级\n``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。\n\n支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受\n``EXPORT_MAX_ROWS`` 兜底保护。",
                 "summary": "导出当前列表数据为 Excel",
                 "parameters": [
                     {
@@ -16265,14 +16265,6 @@
                         "title": "资产规格",
                         "description": "资产的规格型号"
                     },
-                    "asset_purchase_price": {
-                        "type": "string",
-                        "format": "decimal",
-                        "pattern": "^-?\\d{0,8}(?:\\.\\d{0,2})?$",
-                        "readOnly": true,
-                        "title": "资产购买价格",
-                        "description": "资产采购单价(元)"
-                    },
                     "asset_purchase_date": {
                         "type": "string",
                         "format": "date",
@@ -16454,7 +16446,6 @@
                     "asset_name",
                     "asset_purchase_date",
                     "asset_purchase_number",
-                    "asset_purchase_price",
                     "asset_specification",
                     "asset_storage",
                     "asset_type",
@@ -16499,11 +16490,6 @@
                         "type": "integer",
                         "readOnly": true
                     },
-                    "price_display": {
-                        "type": "string",
-                        "description": "由聚合行的 `price_min` / `price_max` 派生展示串",
-                        "readOnly": true
-                    },
                     "asset_codes": {
                         "type": "array",
                         "items": {
@@ -16519,8 +16505,7 @@
                     "asset_name",
                     "asset_specification",
                     "contract_code",
-                    "group_key",
-                    "price_display"
+                    "group_key"
                 ]
             },
             "AssetList": {
@@ -16572,14 +16557,6 @@
                         "nullable": true,
                         "title": "资产规格",
                         "description": "资产的规格型号"
-                    },
-                    "asset_purchase_price": {
-                        "type": "string",
-                        "format": "decimal",
-                        "pattern": "^-?\\d{0,8}(?:\\.\\d{0,2})?$",
-                        "readOnly": true,
-                        "title": "资产购买价格",
-                        "description": "资产采购单价(元)"
                     },
                     "asset_purchase_date": {
                         "type": "string",
@@ -16664,18 +16641,18 @@
                     },
                     "entry_person_name": {
                         "type": "string",
-                        "readOnly": true,
-                        "nullable": true
+                        "nullable": true,
+                        "readOnly": true
                     },
                     "applicant_name": {
                         "type": "string",
-                        "readOnly": true,
-                        "nullable": true
+                        "nullable": true,
+                        "readOnly": true
                     },
                     "manager_name": {
                         "type": "string",
-                        "readOnly": true,
-                        "nullable": true
+                        "nullable": true,
+                        "readOnly": true
                     },
                     "is_active": {
                         "type": "boolean",
@@ -16700,7 +16677,6 @@
                     "asset_name",
                     "asset_purchase_date",
                     "asset_purchase_number",
-                    "asset_purchase_price",
                     "asset_specification",
                     "asset_type_name",
                     "asset_unit",
@@ -26933,8 +26909,8 @@
                     },
                     "discovery_person_name": {
                         "type": "string",
-                        "readOnly": true,
-                        "description": "发现人姓名"
+                        "description": "发现人姓名",
+                        "readOnly": true
                     },
                     "created_at": {
                         "type": "string",

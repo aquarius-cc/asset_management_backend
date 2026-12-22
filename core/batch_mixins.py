@@ -313,6 +313,7 @@ class BatchResponseHelper:
         serializer_class: Any,
         message: str,
         request_items: list[dict[str, Any]] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> Response:
         """批量创建: 将 Service 返回的 success_items 对象列表二次序列化后响应
 
@@ -323,8 +324,15 @@ class BatchResponseHelper:
         天然 JSON 可序列化。原因: validated_data 中的 SlugRelatedField 字段是模型实例,
         原样进入 fail_items 会导致响应渲染抛 TypeError(500); 而 pk/str 启发式转换又无法
         还原用户提交的业务编码(slug)。按 index 与 request_items 对齐回显是唯一无损方案。
+
+        【BF-237 口径①】context: 可选, 默认 None → 序列化行为与引入前逐字节一致
+        (其余 7 处调用点与 test_batch_contract_snapshot.py 三处直调零改动保绿)。
+        含价格字段的序列化器需角色剔除时由调用方显式传 {"request": request}——
+        不传则字段全量保留(过声明口径, 与 schema 生成期同款)。
         """
-        serialized = serializer_class(result["success_items"], many=True).data
+        serialized = serializer_class(
+            result["success_items"], many=True, **({"context": context} if context else {})
+        ).data
         data = {
             "total": result["total"],
             "success_count": result["success_count"],

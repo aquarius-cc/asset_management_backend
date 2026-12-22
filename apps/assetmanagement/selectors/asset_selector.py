@@ -320,7 +320,14 @@ class AssetSelector:
         return AssetSelector.apply_user_scope(queryset, user).order_by("-asset_entry_date")
 
     @staticmethod
-    def get_asset_statistics(user: Any = None) -> dict[str, Any]:
+    def get_asset_statistics(user: Any = None, *, can_view_purchase_price: bool) -> dict[str, Any]:
+        """资产统计。[BF-237 口径①] can_view_purchase_price 必填仅关键字无默认
+        (与 dashboard_selector.py:59 can_view_contracts 的 D3 先例同构):忘注入即
+        TypeError 当场暴露,杜绝 fail-open 静默泄漏。Selector 不 import permissions,
+        由 View 注入 can_view_asset_purchase_price(request.user)(D3 拍板)。
+        非授权 total_value 恒 0 **不删键**——响应结构保持完整(common_serializers
+        的 total_value 为必填 DecimalField,删键破坏契约;且与 total_contracts 恒 0 同构)。
+        """
         queryset: QuerySet[Asset] = Asset.objects.filter(is_deleted=False)
         if user is not None:
             queryset = AssetSelector.apply_user_scope(queryset, user)
@@ -339,7 +346,11 @@ class AssetSelector:
         for status_code, status_name in status_choices.items():
             if status_code not in status_distribution:
                 status_distribution[status_code] = {"name": status_name, "count": 0}
-        total_value = queryset.aggregate(Sum("asset_purchase_price"))["asset_purchase_price__sum"] or 0
+        total_value = (
+            queryset.aggregate(Sum("asset_purchase_price"))["asset_purchase_price__sum"] or 0
+            if can_view_purchase_price
+            else 0
+        )
         return {
             "total_count": queryset.count(),
             "total_value": total_value,

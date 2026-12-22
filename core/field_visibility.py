@@ -1,0 +1,114 @@
+"""字段级可见性剔除 helper（BF-237 采购单价口径①，DR-1 单源）。
+
+【拍板】2026-12-21 口径①：采购单价（asset_purchase_price 及其派生面 price_display）
+仅 system_admin 可见（含 is_superuser）；auditor / dept_manager / asset_admin /
+regular_user 四角色在全部读写响应中一律不返回该字段。判定单源
+core.permissions.can_view_asset_purchase_price，与前端 usePermission().isAdmin 对称。
+
+【为何是 __init__ 而非 get_fields】DRF 声明字段在父实例化时被 copy.deepcopy 逐实例
+重建（rest_framework/serializers.py:1100 + fields.py:625-641 的 __deepcopy__ 以原始
+构造参数重跑 __init__），而 Field.context 是委托 root 的 property（fields.py:608-613）
+——嵌套子序列化器在自身 __init__ / get_fields() 时点尚未 bind，root 解析为自己，
+context 恒空。故嵌套字段必须由**父序列化器**显式剔除（见 strip_nested_purchase_price）。
+顶层序列化器无此问题，__init__ 内 self.context 即构造期传入的 context。
+
+【过声明登记】schema 生成期（spectacular）无 request → 字段保留 → OpenAPI 静态声明
+不变（api-schema-baseline.json 零 diff）；对非管理员属「过声明」，账本 BF-237 §五留痕。
+与 M-22 ip_address（BF-182，asset_crud_serializers.py AssetOperationLogSerializer）同法。
+
+【实例隔离】__deepcopy__ 逐实例重建保证每次父实例化拿到全新子字段实例，类级
+_declared_fields 永不被改动——故本 helper 的 pop 只影响当前响应实例，无跨请求污染。
+该性质由 core/tests/test_asset_purchase_price_visibility.py 的隔离断言锁定。
+"""
+
+from typing import Any
+
+from core.excel_export import ExportExcelMixin
+from core.permissions import can_view_asset_purchase_price
+
+
+#: 采购单价及其派生展示面的字段名（剔除面唯一声明，DR-1）。
+#: total_value 刻意不入列——它是聚合响应键而非序列化器字段，
+#: 门控走 View 注入布尔 + 恒 0 不删键（见 BF-237 账本 §五-5）。
+PURCHASE_PRICE_FIELDS = frozenset({"asset_purchase_price", "price_display"})
+
+
+def _should_strip(request: Any) -> bool:
+    """有 request 且用户无采购单价可见权 → True。
+
+    request 为 None / 无 user（schema 生成期、离线单测直调）→ False，
+    保留声明字段，保 spectacular 基线零 diff 与既有直测不变。
+    """
+    if request is None:
+        return False
+    user = getattr(request, "user", None)
+    if user is None:
+        return False
+    return not can_view_asset_purchase_price(user)
+
+
+def strip_purchase_price_fields(serializer_instance: Any) -> None:
+    """就地剔除 serializer_instance.fields 中的采购单价字段（原地修改，无返回值）。
+
+    无 request / 无 user / 已授权 → no-op（过声明保留）。
+    仅剔除 PURCHASE_PRICE_FIELDS 中实际存在的键，缺键不报错
+    （同一 helper 服务 List/Detail/GroupSummary/嵌套四类序列化器，字段集不同）。
+    """
+    request = serializer_instance.context.get("request")
+    if not _should_strip(request):
+        return
+    for field_name in PURCHASE_PRICE_FIELDS:
+        serializer_instance.fields.pop(field_name, None)
+
+
+def strip_nested_purchase_price(parent_instance: Any, nested_field_name: str) -> None:
+    """剔除嵌套子序列化器内的采购单价字段（RecycleAssetDetailSerializer.asset 专用）。
+
+    父序列化器 __init__ 执行时其 fields 已构建并绑定（get_fields 先于子类 __init__
+    体完成），故此处可安全取到子实例；子实例自身的 __init__ 看不到 context
+    （源码证据见模块 docstring），剔除必须发生在这一层。
+
+    子字段非序列化器形态（无 .fields 属性）时静默跳过——防御未来把 asset
+    改为普通字段时不炸响应。
+    """
+    request = parent_instance.context.get("request")
+    if not _should_strip(request):
+        return
+    nested = parent_instance.fields.get(nested_field_name)
+    nested_fields = getattr(nested, "fields", None)
+    if nested_fields is None:
+        return
+    for field_name in PURCHASE_PRICE_FIELDS:
+        nested_fields.pop(field_name, None)
+
+
+class PurchasePriceExportColumnMixin(ExportExcelMixin):
+    """导出列按采购单价可见性过滤（BF-237 口径①，AssetViewSet 专用）。
+
+    【为何独立成 Mixin 而非内联覆写】导出列直读模型字段（asset_purchase_price），
+    不走序列化器，故只改序列化器会被导出 bypass。本 Mixin 覆写父类
+    ``ExportExcelMixin.get_export_columns(request)`` 钩子，与 audit_log_views.py:245-249
+    的 ip_address 动态剔列同口径。
+
+    【显式继承 ExportExcelMixin】① 语义准确——本类就是该 Mixin 的列过滤扩展；
+    ② mypy 需要显式基类才能为 ``super().get_export_columns`` 提供类型依据
+    （无基类时报 "get_export_columns undefined in superclass"）；③ AssetViewSet
+    继承链只列本类、不再重复列 ExportExcelMixin，MRO 无冗余。
+
+    【必须覆盖 auditor】core/permissions.py 的 _EXPORT_EXCEL_ROLES 含 auditor，
+    CanExportExcel 允许其导出资产——只按 regular_user 过滤仍泄漏。
+
+    【类级声明不动】export_columns 类属性保持不变：
+    core/tests/test_export_columns_contract.py:32 读类属性做字段可解析护栏，
+    过滤只发生在运行时。未覆写本 Mixin 的其余 10 个导出端点行为逐字节不变
+    （ExportExcelMixin.get_export_columns 默认返回类属性且不解引用 request）。
+
+    【落位 core 而非 apps】AssetViewSet 所在文件已近 DR-5 500 行红线（BR-6 台账
+    当前零豁免，新增回潮判红），故过滤逻辑外置到本模块，ViewSet 仅继承一行。
+    """
+
+    def get_export_columns(self, request: Any) -> list[dict[str, Any]]:
+        columns = super().get_export_columns(request)
+        if can_view_asset_purchase_price(getattr(request, "user", None)):
+            return columns
+        return [col for col in columns if col.get("field") != "asset_purchase_price"]

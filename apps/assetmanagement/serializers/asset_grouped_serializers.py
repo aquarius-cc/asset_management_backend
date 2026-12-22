@@ -26,6 +26,7 @@ from apps.assetmanagement.selectors.asset_grouped_selector import (
     CONTRACT_CODE_PATH,
     GROUP_KEY_PATHS,
 )
+from core.field_visibility import strip_purchase_price_fields
 
 
 def format_price(low: Decimal | None, high: Decimal | None) -> str:
@@ -61,6 +62,13 @@ class AssetGroupSummarySerializer(serializers.Serializer):  # type: ignore[type-
     asset_count = serializers.IntegerField(read_only=True)
     price_display = serializers.SerializerMethodField()
     asset_codes = serializers.ListField(child=serializers.CharField(), read_only=True)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # [BF-237 口径①] price_display 是采购单价的派生展示面(同组同价业务约定),
+        # 仅 system_admin 可见——剔除实现单源 core/field_visibility。
+        # 剔除不影响契约不变量 I-1(data.count == asset_count):二者均与价格无关。
+        strip_purchase_price_fields(self)
 
     def get_group_key(self, row: dict[str, Any]) -> str:
         """四元组 -> JSON 数组字符串（编码侧唯一实现）

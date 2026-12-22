@@ -521,8 +521,10 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         return asset
 
     @staticmethod
-    def get_asset_statistics(user: Any = None) -> dict[str, Any]:
-        return AssetSelector.get_asset_statistics(user=user)
+    def get_asset_statistics(user: Any = None, *, can_view_purchase_price: bool) -> dict[str, Any]:
+        """透传 AssetSelector.get_asset_statistics。[BF-237 口径①] 形参同款必填仅关键字,
+        由 View 显式注入(生产唯一调用点 asset_view.py statistics action)。"""
+        return AssetSelector.get_asset_statistics(user=user, can_view_purchase_price=can_view_purchase_price)
 
     @staticmethod
     def generate_qr_code_image(asset: Any, base_url: str) -> bytes:

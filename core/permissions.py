@@ -95,6 +95,23 @@ def is_system_admin(user: Any) -> bool:
     return get_user_role(user) == _ROLE_SYSTEM_ADMIN
 
 
+def can_view_asset_purchase_price(user: Any) -> bool:
+    """采购单价字段级可见性(BF-237 拍板口径唯一实现, DR-1)。
+
+    2026-12-21 拍板口径①: 采购单价(asset_purchase_price 及其派生面 price_display /
+    total_value)仅 system_admin 可见(含 is_superuser)。auditor / dept_manager /
+    asset_admin / regular_user 均不可见——四角色在全部读写响应、导出列与聚合面
+    一律不返回该字段。
+
+    与 M-22 ip_address(BF-182) 同构: 判定单源复用 is_system_admin, 与前端
+    usePermission().isAdmin 严格对称(usePermission.ts:48, isSuperuser 短路)。
+
+    fail-closed: user 为 None / 未认证 / 无部门降级用户(get_user_role 返回 None)
+    一律 False。换口径仅改本函数体(拍板记录见 BF-237 账本 §五)。
+    """
+    return is_system_admin(user)
+
+
 class IsSystemAdmin(permissions.BasePermission):
     """
     系统管理员:is_superuser 或 role=system_admin

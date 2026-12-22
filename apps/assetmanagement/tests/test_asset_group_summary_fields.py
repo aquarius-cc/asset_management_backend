@@ -24,6 +24,7 @@ from apps.assetmanagement.tests.grouped_factories import (
     _make_employee,
 )
 from apps.authusermanagement.models import AuthUser
+from apps.authusermanagement.tests.factories import SuperUserFactory
 from apps.usermanagement.models import Department, Employee
 from core.tests import TEST_PASSWORD
 
@@ -57,6 +58,21 @@ def user_a(db: Any, emp_a: Employee) -> AuthUser:
 @pytest.fixture
 def client_a(api_client: APIClient, user_a: AuthUser) -> APIClient:
     api_client.force_authenticate(user=user_a)
+    return api_client
+
+
+@pytest.fixture
+def client_admin(db: Any, api_client: APIClient) -> APIClient:
+    """system_admin 客户端（BF-237 口径①）。
+
+    TestPriceDisplay 的 4 个端点用例断言 price_display 取值（单值态/区间态/排序无关），
+    而该字段仅 system_admin 可见——故以 system_admin 视角断言取值正确性；
+    regular_user 视角的字段缺席断言在 core/tests/test_asset_purchase_price_visibility.py。
+    format_price / None 兜底为纯函数直测，不经 HTTP，保持 client_a 无关、不迁移。
+    走 SuperUserFactory（is_superuser 短路，与 core.permissions.get_user_role:80 同源）。
+    """
+    su = SuperUserFactory.create(auth_username="summary-admin", password=TEST_PASSWORD, auth_phone="13800009002")
+    api_client.force_authenticate(user=su)
     return api_client
 
 
@@ -176,48 +192,48 @@ class TestPriceDisplay:
         assert format_price(Decimal("1"), None) == ""
 
     def test_single_asset_group_shows_single_price(
-        self, client_a: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
+        self, client_admin: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
     ) -> None:
-        """单条资产的组必然 min==max -> 单值态"""
+        """单条资产的组必然 min==max -> 单值态（[BF-237 口径①] system_admin 视角）"""
         _make_asset(storage, asset_type, emp_a, "A001", price=4500.00, contract=contract_c001)
 
-        row = client_a.get(GROUPED_URL).json()["data"]["results"][0]
+        row = client_admin.get(GROUPED_URL).json()["data"]["results"][0]
 
         assert row["price_display"] == "4500.00"
 
     def test_uniform_price_group_shows_single_value(
-        self, client_a: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
+        self, client_admin: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
     ) -> None:
-        """多条资产但单价全同 -> 仍是单值态（不是区间）"""
+        """多条资产但单价全同 -> 仍是单值态（不是区间）（[BF-237 口径①] system_admin 视角）"""
         for index in range(3):
             _make_asset(storage, asset_type, emp_a, f"A{index}", price=4500.00, contract=contract_c001)
 
-        row = client_a.get(GROUPED_URL).json()["data"]["results"][0]
+        row = client_admin.get(GROUPED_URL).json()["data"]["results"][0]
 
         assert row["asset_count"] == 3
         assert row["price_display"] == "4500.00"
 
     def test_mixed_price_group_shows_ascending_range(
-        self, client_a: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
+        self, client_admin: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
     ) -> None:
-        """单价不一致 -> `min~max`，且恒为升序（与录入顺序无关）"""
+        """单价不一致 -> `min~max`，且恒为升序（与录入顺序无关）（[BF-237 口径①] system_admin 视角）"""
         for index, price in enumerate([5000.00, 4500.00, 4800.00]):
             _make_asset(storage, asset_type, emp_a, f"A{index}", price=price, contract=contract_c001)
 
-        row = client_a.get(GROUPED_URL).json()["data"]["results"][0]
+        row = client_admin.get(GROUPED_URL).json()["data"]["results"][0]
 
         assert row["price_display"] == "4500.00~5000.00"
 
     def test_price_display_independent_of_asset_order(
-        self, client_a: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
+        self, client_admin: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee, contract_c001: Contract
     ) -> None:
-        """价格区间与聚合排序无关：即使该组排在第二页，price_display 仍正确"""
+        """价格区间与聚合排序无关：即使该组排在第二页，price_display 仍正确（[BF-237 口径①] system_admin 视角）"""
         for index in range(3):
             _make_asset(storage, asset_type, emp_a, f"A{index}", price=9000.00, contract=contract_c001)
         for index in range(4):
             _make_asset(storage, asset_type, emp_a, f"B{index}", name="扫描仪", price=100.00, contract=contract_c001)
 
-        page2 = client_a.get(GROUPED_URL, {"page_size": 1, "page": 2}).json()["data"]["results"][0]
+        page2 = client_admin.get(GROUPED_URL, {"page_size": 1, "page": 2}).json()["data"]["results"][0]
 
         assert page2["asset_count"] == 3
         assert page2["price_display"] == "9000.00"

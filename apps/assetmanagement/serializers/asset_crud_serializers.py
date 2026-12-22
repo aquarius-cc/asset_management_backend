@@ -24,6 +24,7 @@ from apps.assetmanagement.serializers.base_model_serializers import (
     StorageSerializer,
     StrictUnknownFieldMixin,
 )
+from core.field_visibility import strip_purchase_price_fields
 from core.permissions import is_system_admin
 
 
@@ -41,6 +42,14 @@ def _person_name_with_snapshot(nested: Any, snapshot: str | None) -> str | None:
 
 class AssetListSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]
     """资产列表序列化器(精简版)"""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # [BF-237 口径①] 采购单价仅 system_admin 可见(2026-12-21 拍板):
+        # 运行时按 context["request"] 角色剔除;schema 生成期(spectacular)无 request
+        # → 字段保留 → OpenAPI 静态声明不变(基线零 diff;对非管理员属「过声明」,
+        # 账本 BF-237 §五留痕)。剔除实现单源 core/field_visibility(DR-1)。
+        strip_purchase_price_fields(self)
 
     type_category = serializers.CharField(source="asset_type_recordcode.type_code", read_only=True)
     asset_type_name = serializers.CharField(source="asset_type_recordcode.type_name", read_only=True, allow_null=True)
@@ -123,6 +132,15 @@ class AssetDetailSerializer(serializers.ModelSerializer):  # type: ignore[type-a
     asset_applicant = get_employee_serializer_class()(source="asset_applicant_recordcode", read_only=True)
     asset_manager = get_employee_serializer_class()(source="asset_manager_recordcode", read_only=True)
     harddisk_sns = HardDiskSNSimpleSerializer(many=True, read_only=True)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # [BF-237 口径①] 采购单价仅 system_admin 可见——同 AssetListSerializer。
+        # 本序列化器亦被 RecycleAssetDetailSerializer 嵌套引用(:147),但嵌套实例在
+        # 自身 __init__ 时点看不到 context(DRF deepcopy 重建 + context 委托 root),
+        # 故嵌套路径由父序列化器调 strip_nested_purchase_price 显式剔除,此处只覆盖
+        # 顶层实例(list/retrieve/各自定义 action 响应)。
+        strip_purchase_price_fields(self)
 
     class Meta:
         model = Asset
@@ -407,11 +425,14 @@ class CombinedAssetSerializer(serializers.Serializer):  # type: ignore[type-arg]
     paid_record = serializers.CharField(allow_blank=True, allow_null=True)
 
     @classmethod
-    def get_asset_details_data(cls, asset_code: str, *, user: Any) -> dict[str, Any]:
+    def get_asset_details_data(cls, asset_code: str, *, user: Any, request: Any) -> dict[str, Any]:
+        """[BF-237 口径①] request 必填(仅关键字):本 classmethod 是 combined_details
+        的无 context 旁路——AssetDetailSerializer 手工实例化不传 context 则角色剔除
+        静默失效。调用方(asset_view.py combined_details)透传 request.user 所在请求。"""
         database_asset = AssetSelector.get_asset_detail_by_code(asset_code, user=user)
         if not database_asset:
             return {"asset_code": asset_code}
-        return AssetDetailSerializer(database_asset).data
+        return AssetDetailSerializer(database_asset, context={"request": request}).data
 
 
 class AssetOperationLogSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]

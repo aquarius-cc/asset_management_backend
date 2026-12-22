@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from apps.assetmanagement.selectors import DashboardSelector
 from apps.assetmanagement.serializers import DashboardStatSerializer  # type: ignore[attr-defined]
 from core.mixins import LoggingMixin
-from core.permissions import is_system_admin
+from core.permissions import can_view_asset_purchase_price, is_system_admin
 from utils.response_utils import success_response
 
 
@@ -66,8 +66,11 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
     def overview(self, request: Any) -> Response:
         # BF-170 批次 3 M-12:合同聚合可见性与 BF-127(合同读=system_admin-only)对齐;
         # D3 拍板——Selector 不 import permissions,由 View 注入布尔
+        # [BF-237 口径①] 采购单价合计同理由 View 注入(2026-12-21 拍板):非 system_admin 恒 0 不删键
         stats = DashboardSelector.get_overview_statistics(
-            request.user, can_view_contracts=is_system_admin(request.user)
+            request.user,
+            can_view_contracts=is_system_admin(request.user),
+            can_view_purchase_price=can_view_asset_purchase_price(request.user),
         )
         return success_response(data=stats)
 

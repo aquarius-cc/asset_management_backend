@@ -139,7 +139,9 @@ class TestAssetSelector:
 
     def test_get_asset_statistics(self, asset):
         """获取资产统计信息"""
-        stats = AssetSelector.get_asset_statistics()
+        # [BF-237 口径①] can_view_purchase_price 必填仅关键字——本用例写于门控不存在
+        # 之时,测的是真实总额路径,故显式传 True 保持语义逐字节等同。
+        stats = AssetSelector.get_asset_statistics(can_view_purchase_price=True)
         assert "total_count" in stats
         assert "total_value" in stats
         assert "status_distribution" in stats

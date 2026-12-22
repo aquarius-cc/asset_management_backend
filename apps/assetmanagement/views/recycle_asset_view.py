@@ -140,7 +140,9 @@ class RecycleAssetViewSet(  # type: ignore[misc]
             operator_jobcode=resolve_operator(request.user)[0],
             operator_name=resolve_operator(request.user)[1],
         )
-        return success_response(data=RecycleAssetDetailSerializer(recycle).data, message="更新成功")
+        return success_response(
+            data=RecycleAssetDetailSerializer(recycle, context={"request": request}).data, message="更新成功"
+        )
 
     def partial_update(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         return self.update(request, *args, **kwargs)
@@ -168,7 +170,10 @@ class RecycleAssetViewSet(  # type: ignore[misc]
         record = RecycleAssetSelector.get_by_outasset_recordcode(recordcode, user=request.user)
         if record is None:
             return error_response(message=f"未找到出库记录 {recordcode} 对应的回收记录", status_code=404)
-        serializer = RecycleAssetDetailSerializer(record)
+        # [BF-237 口径①] 本 action 不在 admin_actions 内 → 未登记 GET 落 IsAuthenticated,
+        # regular_user 可达;嵌套 asset 内采购单价由 RecycleAssetDetailSerializer.__init__
+        # 显式剔除(嵌套子实例自身看不到 context,DRF deepcopy 重建机制)。
+        serializer = RecycleAssetDetailSerializer(record, context={"request": request})
         return success_response(data=serializer.data, message="查询成功")
 
     @action(detail=False, methods=["post"], url_path="batch-create")

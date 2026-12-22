@@ -19,6 +19,7 @@ from apps.assetmanagement.models import OutAsset, RecycleAsset, Storage
 from apps.assetmanagement.serializers.asset_crud_serializers import AssetDetailSerializer
 from core.batch_mixins import BaseBatchDeleteSerializer
 from core.constants import MAX_BATCH_SIZE as DEFAULT_MAX_BATCH_SIZE
+from core.field_visibility import strip_nested_purchase_price
 
 
 # ==================== RecycleAsset 序列化器 ====================
@@ -154,6 +155,18 @@ class RecycleAssetDetailSerializer(serializers.ModelSerializer):  # type: ignore
     recycle_person_department = serializers.CharField(
         source="operator_employee.employee_department.department_name", read_only=True, allow_null=True
     )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # [BF-237 口径①] 嵌套 asset 内的采购单价必须在此显式剔除。
+        # 原因:DRF 声明字段在父实例化时被 copy.deepcopy 以原始构造参数重建
+        # (rest_framework/serializers.py:1100 + fields.py:625-641),而 Field.context
+        # 是委托 root 的 property(fields.py:608-613)——嵌套子实例在自身 __init__ 时
+        # 点尚未 bind,root 解析为自己,context 恒空,故 AssetDetailSerializer 自带的
+        # 剔除对本层失效。父 __init__ 体执行时父 fields 已构建绑定,此处可安全下钻。
+        # 实例隔离由 __deepcopy__ 逐实例重建保证(类级 _declared_fields 不被改动),
+        # 并由 core/tests/test_asset_purchase_price_visibility.py 隔离断言锁定。
+        strip_nested_purchase_price(self, "asset")
 
     class Meta:
         model = RecycleAsset

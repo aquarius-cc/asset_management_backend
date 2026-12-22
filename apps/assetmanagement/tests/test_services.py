@@ -146,7 +146,7 @@ class TestAssetService:
         【修复】对齐 AssetSelector.get_asset_statistics() 实际返回结构:
         {'total_count', 'total_value', 'status_distribution'}
         """
-        stats = AssetService.get_asset_statistics()
+        stats = AssetService.get_asset_statistics(can_view_purchase_price=True)  # [BF-237 口径①] 必填仅关键字
 
         assert stats["total_count"] >= 1
         assert stats["total_value"] >= 0

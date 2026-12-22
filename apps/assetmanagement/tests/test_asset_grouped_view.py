@@ -24,6 +24,7 @@ from apps.assetmanagement.tests.grouped_factories import (
     _make_employee,
 )
 from apps.authusermanagement.models import AuthUser
+from apps.authusermanagement.tests.factories import SuperUserFactory
 from apps.usermanagement.models import Department, Employee
 from core.mixins import PaginateAndRespondMixin
 from core.pagination import CustomPageNumberPagination
@@ -95,6 +96,20 @@ def client_a(api_client: APIClient, user_a: AuthUser) -> APIClient:
     return api_client
 
 
+@pytest.fixture
+def client_admin(db: Any, api_client: APIClient) -> APIClient:
+    """system_admin 客户端（BF-237 口径①）。
+
+    采购单价派生面 price_display 仅 system_admin 可见——形状契约（8 字段全集）
+    须以 system_admin 视角断言；regular_user 视角的字段缺席断言在
+    core/tests/test_asset_purchase_price_visibility.py（跨 app 契约套件）。
+    走 SuperUserFactory（is_superuser 短路，与 core.permissions.get_user_role:80 同源）。
+    """
+    su = SuperUserFactory.create(auth_username="grouped-admin", password=TEST_PASSWORD, auth_phone="13800009001")
+    api_client.force_authenticate(user=su)
+    return api_client
+
+
 @pytest.mark.django_db
 class TestGroupedEndpointEnvelope:
     """用例 11/12: 端点可达性与响应信封"""
@@ -125,11 +140,13 @@ class TestGroupedEndpointEnvelope:
         }
 
     def test_result_row_shape_is_exactly_contract_fields(
-        self, client_a: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee
+        self, client_admin: APIClient, storage: Storage, asset_type: AssetType, emp_a: Employee
     ) -> None:
+        # [BF-237 口径①] 形状契约以 system_admin 视角断言：8 字段全集含 price_display。
+        # regular_user 视角的 price_display 缺席断言见 core/tests/test_asset_purchase_price_visibility.py。
         _make_asset(storage, asset_type, emp_a, "A001")
 
-        row = client_a.get(GROUPED_URL).json()["data"]["results"][0]
+        row = client_admin.get(GROUPED_URL).json()["data"]["results"][0]
 
         assert set(row) == SUMMARY_FIELDS
         # price_min / price_max 是内部聚合字段,不得外泄 —— 否则同一组价格有两种表达

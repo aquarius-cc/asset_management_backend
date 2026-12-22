@@ -40,14 +40,17 @@ class DashboardSelector:
         return Asset.objects.filter(is_deleted=False).filter(build_asset_owned_department_q(codes))
 
     @staticmethod
-    def get_statistics(user: Any) -> dict[str, Any]:
+    def get_statistics(user: Any, *, can_view_purchase_price: bool) -> dict[str, Any]:
+        """[BF-237 口径①] can_view_purchase_price 必填仅关键字无默认(D3 先例同构)。
+        View 层当前零调用点(死面),仍加门控保 DR-1 一致性——防未来暴露即泄漏。
+        非授权 total_value 恒 0 不删键。"""
         assets = DashboardSelector._scoped_asset_queryset(user)
         asset_stats = assets.aggregate(total=Count("id"), total_value=Sum("asset_purchase_price"))
         status_counts = assets.values("asset_current_status").annotate(count=Count("id"))
         status_dict = {item["asset_current_status"]: item["count"] for item in status_counts}
         return {
             "total_assets": asset_stats["total"] or 0,
-            "total_value": asset_stats["total_value"] or 0,
+            "total_value": (asset_stats["total_value"] or 0) if can_view_purchase_price else 0,
             "in_store": status_dict.get("in_store", 0),
             "in_use": status_dict.get("in_use", 0),
             "recycled_pending": status_dict.get("recycled_pending", 0),
@@ -56,12 +59,19 @@ class DashboardSelector:
         }
 
     @staticmethod
-    def get_overview_statistics(user: Any, *, can_view_contracts: bool) -> dict[str, Any]:
+    def get_overview_statistics(
+        user: Any, *, can_view_contracts: bool, can_view_purchase_price: bool
+    ) -> dict[str, Any]:
         """获取仪表盘概览统计 — 资产 + 合同 + 状态分布 + 月度/累计操作数(按用户范围)
 
         BF-170 批次 3 M-12:合同聚合口径与 BF-127 合同读权限(system_admin-only)对齐——
         can_view_contracts 由 View 层注入 is_system_admin(request.user),非 system_admin
         恒为 0;Selector 不 import permissions(D3 拍板,依赖方向不变)。
+
+        [BF-237 口径① 2026-12-21 拍板] can_view_purchase_price 同款 D3 模式由 View 注入
+        can_view_asset_purchase_price(request.user);非 system_admin 时 total_value 恒 0
+        **不删键**(响应结构完整,与 total_contracts 恒 0 同构;common_serializers 的
+        total_value 为必填 DecimalField,删键即破坏响应契约)。
         """
         from django.utils import timezone
 
@@ -100,7 +110,7 @@ class DashboardSelector:
 
         return {
             "total_assets": asset_stats["total"] or 0,
-            "total_value": asset_stats["total_value"] or 0,
+            "total_value": (asset_stats["total_value"] or 0) if can_view_purchase_price else 0,
             "total_contracts": contract_stats["total"] or 0,
             "active_assets": status_counts.get("in_use", 0),
             "in_stock_assets": status_counts.get("in_store", 0),

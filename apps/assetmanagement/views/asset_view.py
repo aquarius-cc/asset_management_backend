@@ -31,10 +31,16 @@ from apps.assetmanagement.serializers import (
 )
 from apps.assetmanagement.services import AssetService, RepairAssetService
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
-from core.excel_export import ExportExcelMixin
+from core.field_visibility import PurchasePriceExportColumnMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
-from core.permissions import IsAssetAdminOrAbove, IsSystemAdmin, request_method, resolve_viewset_permissions
+from core.permissions import (
+    IsAssetAdminOrAbove,
+    IsSystemAdmin,
+    can_view_asset_purchase_price,
+    request_method,
+    resolve_viewset_permissions,
+)
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -47,7 +53,7 @@ ASSET_STATUS_MAP = dict(Asset.ASSET_STATUS_CHOICES)
 class AssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    PurchasePriceExportColumnMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
     LoggingMixin,
@@ -147,7 +153,7 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
             user=request.user,
         )
-        response_serializer = AssetDetailSerializer(assets, many=True)
+        response_serializer = AssetDetailSerializer(assets, many=True, context={"request": request})
         count = len(assets)
         message = f"创建成功,共创建 {count} 条资产记录" if count > 1 else "创建成功"
         return success_response(data=response_serializer.data, message=message, status_code=status.HTTP_201_CREATED)
@@ -164,7 +170,7 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
             user=request.user,
         )
-        serializer = AssetDetailSerializer(updated_asset)
+        serializer = AssetDetailSerializer(updated_asset, context={"request": request})
         return success_response(data=serializer.data, message="更新成功")
 
     def partial_update(self, request: Any, *args: Any, **kwargs: Any) -> Response:
@@ -197,9 +203,9 @@ class AssetViewSet(  # type: ignore[misc]
         assets = AssetSelector.search_assets(keyword=name, user=self.request.user)
         page = self.paginate_queryset(assets)
         if page is not None:
-            serializer = AssetDetailSerializer(page, many=True)
+            serializer = AssetDetailSerializer(page, many=True, context={"request": request})
             return self.get_paginated_response(serializer.data)
-        serializer = AssetDetailSerializer(assets, many=True)
+        serializer = AssetDetailSerializer(assets, many=True, context={"request": request})
         return success_response(data={"count": assets.count(), "results": serializer.data})
 
     @action(detail=False, methods=["get"], url_path="get_asset_by_recordcode/(?P<recordcode>[^/.]+)")
@@ -234,9 +240,9 @@ class AssetViewSet(  # type: ignore[misc]
         assets = self._scoped(AssetSelector.combine_search(field_filters, exact_filters))
         page = self.paginate_queryset(assets)
         if page is not None:
-            serializer = AssetListSerializer(page, many=True)
+            serializer = AssetListSerializer(page, many=True, context={"request": request})
             return self.get_paginated_response(serializer.data)
-        serializer = AssetListSerializer(assets, many=True)
+        serializer = AssetListSerializer(assets, many=True, context={"request": request})
         return success_response(data={"count": assets.count(), "results": serializer.data}, message="查询成功")
 
     @action(detail=False, methods=["get"], url_path="search")
@@ -256,14 +262,19 @@ class AssetViewSet(  # type: ignore[misc]
         )
         page = self.paginate_queryset(assets)
         if page is not None:
-            serializer = AssetDetailSerializer(page, many=True)
+            serializer = AssetDetailSerializer(page, many=True, context={"request": request})
             return self.get_paginated_response(serializer.data)
-        serializer = AssetDetailSerializer(assets, many=True)
+        serializer = AssetDetailSerializer(assets, many=True, context={"request": request})
         return success_response(data={"count": assets.count(), "results": serializer.data}, message="查询成功")
 
     @action(detail=False, methods=["get"], url_path="statistics")
     def statistics(self, request: Any) -> Response:
-        stats = AssetService.get_asset_statistics(user=self.request.user)
+        # [BF-237 口径①] 采购单价合计仅 system_admin 可见——D3 模式由 View 注入布尔,
+        # Selector 不 import permissions(与 can_view_contracts 同构, dashboard_view.py:69)。
+        stats = AssetService.get_asset_statistics(
+            user=self.request.user,
+            can_view_purchase_price=can_view_asset_purchase_price(self.request.user),
+        )
         return success_response(data=stats, message="查询成功")
 
     @action(detail=False, methods=["get"], url_path="search_available")
@@ -336,7 +347,7 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
             user=request.user,
         )
-        serializer = AssetDetailSerializer(asset)
+        serializer = AssetDetailSerializer(asset, context={"request": request})
         return success_response(
             data={"asset": serializer.data},
             message=f"状态已更改为: {ASSET_STATUS_MAP.get(new_status, new_status)}",
@@ -364,7 +375,7 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
             user=request.user,
         )
-        serializer = AssetDetailSerializer(asset)
+        serializer = AssetDetailSerializer(asset, context={"request": request})
         return success_response(
             data={"asset": serializer.data},
             message=f"资产 {asset_code} 已更新资产申请人 {applicant_jobcode} 和资产保管人 {manager_jobcode}",
@@ -394,7 +405,7 @@ class AssetViewSet(  # type: ignore[misc]
             return error_response(message="请提供资产编码", status_code=400)
         if not AssetSelector.exists_by_code_for_user(asset_code, user=self.request.user):
             return error_response(message=f"资产 {asset_code} 不存在", status_code=404)
-        data = CombinedAssetSerializer.get_asset_details_data(asset_code, user=self.request.user)
+        data = CombinedAssetSerializer.get_asset_details_data(asset_code, user=self.request.user, request=request)
         return success_response(data=data, message="查询成功")
 
     @action(detail=False, methods=["get"], url_path="contract_by_asset/(?P<asset_code>[^/.]+)")
@@ -425,11 +436,14 @@ class AssetViewSet(  # type: ignore[misc]
             user=request.user,
         )
         # 【DR-1/B-8】响应组装复用 BatchResponseHelper; input_data 以用户原始输入回显
+        # [BF-237 口径①] 显式传 context:batch_create 属 admin_actions(asset_admin+ 可达),
+        # 而采购单价仅 system_admin 可见——不传则批量创建响应向 dept_manager/asset_admin 泄漏价格。
         return BatchResponseHelper.create_response(
             result,
             AssetDetailSerializer,
             message=f"批量创建完成,成功 {result['success_count']} 条,失败 {result['fail_count']} 条",
             request_items=serializer.initial_data.get("items"),
+            context={"request": request},
         )
 
     batch_delete_serializer = AssetBatchDeleteSerializer
@@ -453,7 +467,8 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
         )
         return success_response(
-            data=AssetDetailSerializer(broken_record.asset_recordcode).data, message="资产已标记为损坏"
+            data=AssetDetailSerializer(broken_record.asset_recordcode, context={"request": request}).data,
+            message="资产已标记为损坏",
         )
 
     @action(detail=True, methods=["post"], url_path="mark-lost")
@@ -469,7 +484,8 @@ class AssetViewSet(  # type: ignore[misc]
             operator_name=resolve_operator(request.user)[1],
         )
         return success_response(
-            data=AssetDetailSerializer(lost_record.asset_recordcode).data, message="资产已标记为遗失"
+            data=AssetDetailSerializer(lost_record.asset_recordcode, context={"request": request}).data,
+            message="资产已标记为遗失",
         )
 
     @action(detail=True, methods=["post"], url_path="found")
@@ -485,7 +501,8 @@ class AssetViewSet(  # type: ignore[misc]
             user=request.user,
         )
         return success_response(
-            data=AssetDetailSerializer(found_record.asset_recordcode).data, message="遗失资产已找回，已进入待发放"
+            data=AssetDetailSerializer(found_record.asset_recordcode, context={"request": request}).data,
+            message="遗失资产已找回，已进入待发放",
         )
 
     @action(detail=True, methods=["post"], url_path="repair")

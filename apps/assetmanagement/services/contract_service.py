@@ -40,8 +40,8 @@ from utils.payment_record import parse_text_payment_records, quantize_amount
 def _parse_paid_record(raw: str | None) -> dict[str, Any]:
     """解析 paid_record,兼容纯文本旧格式(不变量:恒返回含 payments 的 dict)。
 
-    - JSON dict:缺 payments 键补 [];已有键原样返回——含 {"payments": null}
-      形态(见下方 # KNOWN,不加固、不漂移)。
+    - JSON dict:payments 缺失或非 list(null/str/int/dict 等)一律归一为 [];
+      合法列表与其他字段原样保留(BF-242 发现 3-3:下游不再依赖 payments 形态)。
     - JSON 数组/标量/null:→ {"payments": []}(与旧实现 TypeError/JSONDecodeError
       捕获后的口径等价,显式化)。
     - 纯文本(JSONDecodeError/TypeError):经共享 parser 解析(DR-1,与 0025
@@ -51,8 +51,6 @@ def _parse_paid_record(raw: str | None) -> dict[str, Any]:
     0025 迁移回填 = approved + created_at=recorded_at(历史记录默认已审核)。
     同一文本行经两条路结果不同,系有意设计,双向测试锁定。
 
-    # KNOWN: {"payments": null} 时 .get("payments", []) 返回 None,下游
-    # _sum_active_paid/append 将抛 TypeError——范围外,本批不加固(行为不变)。
     """
     if not raw:
         return {"payments": []}
@@ -67,7 +65,9 @@ def _parse_paid_record(raw: str | None) -> dict[str, Any]:
             ]
         }
     if isinstance(data, dict):
-        if "payments" not in data:
+        # BF-242 发现 3-3:非 list 形态(null/str/int/dict 等)一律归一为 [],
+        # 单点收敛,四处消费点(_recalc_paid_amounts/add/delete/approve)自动获益
+        if not isinstance(data.get("payments"), list):
             data["payments"] = []
         return data
     return {"payments": []}
@@ -89,6 +89,30 @@ def _recalc_paid_amounts(contract: Contract) -> None:
         contract.settlemented_price,
         contract.contract_amount,
         contract.amount_paid,
+    )
+
+
+def _log_contract_status_update(
+    contract: Contract,
+    before_status: str,
+    after_status: str,
+    operator_jobcode: str | None,
+    operator_name: str | None,
+) -> None:
+    """合同状态变更审计留痕(BF-246 单一实现,DR-1)
+
+    载荷与 update_settlement_status 原内联块逐键一致;update_settlement_status 与
+    contract_update_service.update_contract_fields 共用,杜绝双源漂移。定义在本
+    模块系依赖单向要求(新模块 → 本模块单向 import,零反向边,防成环)。
+    """
+    GenericAuditService.log_update(
+        record_code=contract.contract_code,
+        app_label="contract",
+        description=f"更新合同状态: {contract.contract_name}",
+        before_data={"contract_status": before_status},
+        after_data={"contract_status": after_status},
+        operator_jobcode=operator_jobcode,
+        operator_name=operator_name,
     )
 
 
@@ -384,15 +408,8 @@ class ContractService:
         _recalc_paid_amounts(contract)
         contract.save(update_fields=["contract_status", "amount_paid", "amount_unpaid", "updated_at"])
 
-        GenericAuditService.log_update(
-            record_code=contract.contract_code,
-            app_label="contract",
-            description=f"更新合同状态: {contract.contract_name}",
-            before_data={"contract_status": before_status},
-            after_data={"contract_status": status},
-            operator_jobcode=operator_jobcode,
-            operator_name=operator_name,
-        )
+        # 【BF-246】审计载荷收口 _log_contract_status_update(DR-1,载荷零变化)
+        _log_contract_status_update(contract, before_status, status, operator_jobcode, operator_name)
 
         return contract
 

@@ -262,12 +262,14 @@ class ContractUpdateSerializer(serializers.ModelSerializer[Contract]):
             "is_active",
         ]
         extra_kwargs = {
-            "contract_code": {"required": False},
             "contract_name": {"required": False},
         }
         # 【BF-053 / Q-B】三字段全禁止直写:更新场景应走 payment_record 端点增删付款,
         # 而非直接改反规范化金额,否则 paid_record 明细与 amount_paid 立即分叉。
-        read_only_fields = ["paid_record", "amount_paid", "amount_unpaid"]
+        # 【BF-246 加固 1】contract_code 转只读:合同编码为定位键不可篡改。
+        # 该类未挂 StrictUnknownFieldMixin(:22,仅 asset 类使用),前端旧载荷
+        # 带 contract_code 被静默忽略(read_only 语义),非 400。
+        read_only_fields = ["paid_record", "amount_paid", "amount_unpaid", "contract_code"]
 
 
 # ==================== 保持向后兼容 ====================

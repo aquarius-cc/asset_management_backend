@@ -4,7 +4,6 @@
 
 from typing import Any
 
-from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.openapi import OpenApiParameter  # type: ignore[attr-defined]
 from drf_spectacular.types import OpenApiTypes
@@ -27,6 +26,7 @@ from apps.assetmanagement.serializers import (
     ContractUpdateSerializer,
 )
 from apps.assetmanagement.services import ContractService
+from apps.assetmanagement.services.contract_update_service import update_contract_fields
 from core.batch_mixins import BatchDeleteViewMixin
 from core.excel_export import ExportExcelMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
@@ -146,43 +146,25 @@ class ContractViewSet(
         serializer.instance = contract
 
     def perform_update(self, serializer: Any) -> None:
-        """编辑收口:状态变更改路由 Service,结算价变更触发重算(BF-092/I-10 + P1-01)
+        """编辑收口:单路径走 contract_update_service(BF-246 发现 1-1/1-2)
 
-        ContractUpdateSerializer 允许直写 contract_status,若走 DRF 默认
-        serializer.save(),则 8 态间任意跳转均被接受:不过 ContractFSM、不落
-        GenericAuditService 审计、状态变更不触发 _recalc_paid_amounts,
-        amount_unpaid 滞留旧口径(违反 B7 状态流转审计与 BF-092/I-10 约定)。
-        故检测到状态实际变更时,先落其余字段,再复用
-        ContractService.update_settlement_status(行锁 + FSM + 重算 + log_update
-        一次收齐,DR-1 禁止在 View 层写第二份流转逻辑);非法跳转由
-        AppValidationError(INVALID_CONTRACT_TRANSITION) 抛 400。
-        两次写同处一个事务,非法跳转时其余字段一并回滚,不留部分落库。
+        旧路径两处分叉已收口进 contract_update_service.update_contract_fields:
+        ① 纯编辑无行锁全字段回写(TOCTOU,陈旧快照覆盖并发付款);
+        ② 状态变更先 super().perform_update() 落库、后取锁,写先于锁。
+        新路径锁内重读 + 定向写 + FSM/审计/重算单事务单锁(DR-1);
+        serializer.instance 必须回填为 Service 返回的新实例,否则响应
+        序列化旧快照(test_put_status_change_routed_with_audit_and_recalc
+        对 contract_name 的断言必红)。非法跳转由 Service 整体回滚
+        (AppValidationError → 400,test_put_illegal_transition_400_and_rolls_back
+        语义保持)。
         """
-        validated_data = serializer.validated_data
-        target_status = validated_data.get("contract_status")
-        if "contract_status" not in validated_data or target_status == serializer.instance.contract_status:
-            self._save_editable_fields(serializer)
-            return
-
-        # pop 属内存预处理,置于事务之外;状态字段由 Service 定向写入
-        validated_data.pop("contract_status")
-        with transaction.atomic():
-            super().perform_update(serializer)
-            operator_jobcode, operator_name = resolve_operator(serializer.context["request"].user)
-            ContractService.update_settlement_status(
-                serializer.instance.contract_code,
-                target_status,
-                operator_jobcode=operator_jobcode,
-                operator_name=operator_name,
-            )
-            serializer.instance.refresh_from_db()
-
-    def _save_editable_fields(self, serializer: Any) -> None:
-        """纯编辑路径(不含状态变更):保存其余字段,结算价变更时补金额重算"""
-        super().perform_update(serializer)
-        if "settlemented_price" in serializer.validated_data:
-            ContractService.recalculate_amounts_for_update(serializer.instance.contract_code)
-            serializer.instance.refresh_from_db()
+        operator_jobcode, operator_name = resolve_operator(serializer.context["request"].user)
+        serializer.instance = update_contract_fields(
+            serializer.instance.contract_code,
+            dict(serializer.validated_data),
+            operator_jobcode=operator_jobcode,
+            operator_name=operator_name,
+        )
 
     def destroy(self, request: Any, *args: Any, **kwargs: Any) -> Response:
         contract = self.get_object()

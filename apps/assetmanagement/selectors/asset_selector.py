@@ -4,7 +4,7 @@
 提供资产数据的查询方法。
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, TypeVar, cast
 
 from django.db.models import Count, Q, QuerySet, Sum
@@ -47,54 +47,67 @@ def _build_fuzzy_q(field_filters: dict[str, str]) -> Q | None:
     return combined_q
 
 
-def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, Any]) -> QuerySet[Asset]:
-    """叠加精确过滤条件(AND)并处理 asset_type 双尝试与 category 分类展开
+def _resolve_fk_recordcode(
+    exact_filters: dict[str, Any], src_key: str, dst_key: str, resolver: Callable[[str], Any]
+) -> Any:
+    """[BF-244/BF-239] 业务码 → FK recordcode 转换唯一实现（DR-1，四个同构分支消重）。
 
-    找不到对应类型/分类时返回空集(避免全表返回误匹配)。
+    从 exact_filters 弹出 src_key，经 resolver（StorageSelector.get_storage_by_code /
+    ContractSelector.get_contract_by_code / AssetTypeSelector 双尝试）解析为实体：
+    - 命中 → 写 dst_key = 实体 recordcode；
+    - 未命中 → 返回 None（调用方据此 queryset.none()，fail-closed，与 asset_type
+      未命中口径一致，防全表误匹配）。
+    圈复杂度收敛点：原 _apply_exact_filters 内联四个同构 if/else 分支被 C90 判 11>10
+    （BF-239 批加 storage/contract_code 两分支推过线），抽此 helper 后主体仅余分支调用。
+    """
+    code = exact_filters.pop(src_key)
+    entity = resolver(code)
+    if not entity:
+        return None
+    exact_filters[dst_key] = entity.recordcode
+    return entity
+
+
+def _resolve_asset_type(code: str) -> Any:
+    """asset_type 双尝试解析器：先 recordcode 后 type_code（模型字段已重命名 asset_type_recordcode）。"""
+    asset_type = AssetTypeSelector.get_asset_type_by_recordcode(code)
+    if not asset_type:
+        asset_type = AssetTypeSelector.get_asset_type_by_code(code)
+    return asset_type
+
+
+def _apply_exact_filters(queryset: QuerySet[Asset], exact_filters: dict[str, Any]) -> QuerySet[Asset]:
+    """叠加精确过滤条件(AND)并处理业务码→recordcode 转换与 category 分类展开。
+
+    四个业务码转换分支（asset_type 双尝试 / asset_storage / asset_contract_code /
+    asset_type_category）经 _resolve_fk_recordcode 单源收敛（BF-239/BF-244，C90 消重）；
+    找不到对应实体时返回空集（fail-closed，避免全表返回误匹配）。
     """
     if not exact_filters:
         return queryset
 
-    # 【修复】asset_type 字段:前端传类型代码,需转换为 recordcode
-    # 注意:模型字段已重命名为 asset_type_recordcode
-    if exact_filters.get("asset_type"):
-        type_code = exact_filters.pop("asset_type")
-        # 先尝试作为 recordcode 匹配
-        asset_type = AssetTypeSelector.get_asset_type_by_recordcode(type_code)
-        if not asset_type:
-            # 不是 recordcode,尝试按 asset_type_code 匹配
-            asset_type = AssetTypeSelector.get_asset_type_by_code(type_code)
-
-        if asset_type:
-            # 【修复】使用正确的字段名 asset_type_recordcode
-            exact_filters["asset_type_recordcode"] = asset_type.recordcode
-        else:
-            # 找不到对应类型,返回空集
-            return queryset.none()
-
-    # [BF-239] asset_storage 字段:前端传仓库编码(storage_code),需转换为 FK recordcode。
-    # 模型仅有 asset_storage_recordcode(models/asset.py:242),直接 filter(asset_storage=...)
-    # 会抛 FieldError(500,红测 test_storage_exact_hit 实证)。与 asset_type 分支同构(DR-1);
-    # 找不到仓库返回空集(fail-closed,与 asset_type 未命中口径一致)。
-    if exact_filters.get("asset_storage"):
-        storage_code = exact_filters.pop("asset_storage")
-        storage = StorageSelector.get_storage_by_code(storage_code)
-        if storage:
-            exact_filters["asset_storage_recordcode"] = storage.recordcode
-        else:
-            return queryset.none()
-
-    # [BF-239] asset_contract_code 字段:前端传合同编码,经 ContractSelector 转 FK recordcode。
-    # 与 get_available_assets 的 asset_contract_code 精确语义对齐(asset_selector.py:173/195-197
-    # 注释口径);找不到合同返回空集(fail-closed)。与 asset_contract(模糊侧 icontains)
-    # 两键并存不互斥,语义差异由 combine_search_params 白名单与 C 批 schema 声明锁定。
-    if exact_filters.get("asset_contract_code"):
-        contract_code = exact_filters.pop("asset_contract_code")
-        contract = ContractSelector.get_contract_by_code(contract_code)
-        if contract:
-            exact_filters["asset_contract_recordcode"] = contract.recordcode
-        else:
-            return queryset.none()
+    # 业务码 → FK recordcode 转换（_resolve_fk_recordcode 单源；未命中返 None → 空集）
+    if (
+        exact_filters.get("asset_type")
+        and _resolve_fk_recordcode(exact_filters, "asset_type", "asset_type_recordcode", _resolve_asset_type) is None
+    ):
+        return queryset.none()
+    if (
+        exact_filters.get("asset_storage")
+        and _resolve_fk_recordcode(
+            exact_filters, "asset_storage", "asset_storage_recordcode", StorageSelector.get_storage_by_code
+        )
+        is None
+    ):
+        return queryset.none()
+    if (
+        exact_filters.get("asset_contract_code")
+        and _resolve_fk_recordcode(
+            exact_filters, "asset_contract_code", "asset_contract_recordcode", ContractSelector.get_contract_by_code
+        )
+        is None
+    ):
+        return queryset.none()
 
     # asset_type_category 字段:通过 AssetType 关联查询
     if exact_filters.get("asset_type_category"):

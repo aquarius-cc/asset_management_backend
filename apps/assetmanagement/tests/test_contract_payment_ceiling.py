@@ -194,3 +194,42 @@ class TestPaymentCeiling:
         response = admin_authenticated_client.post(url, {"amount": "0.01"}, format="json")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.data["data"]["error_code"] == "PAYMENT_EXCEEDS_CEILING"
+
+
+@pytest.mark.django_db
+class TestPaymentsNullSelfHealing:
+    """BF-242 发现 3-3:e2e 自愈回归——payments=null 缺陷形态全链路不崩溃
+
+    时序:直写 null → recalculate(仅金额重算,不写回 paid_record)→ add(归一+自愈
+    写回)→ 新 id approve/delete → 再读 paid_record 验证持久形态。
+    改前预期:test_payments_null_form_normalized_to_empty_list 及本类用例红。
+    """
+
+    def test_null_form_survives_recalculate_add_approve_delete(self):
+        ContractService.create_contract(_contract_data(contract_amount=Decimal("10000.00")))
+        Contract.objects.filter(contract_code="C001").update(paid_record='{"payments": null}')
+
+        # recalculate_amounts_for_update:不抛异常,金额按空 payments 重算(只写金额字段)
+        contract = ContractService.recalculate_amounts_for_update("C001")
+        assert contract.amount_paid == Decimal("0.00")
+        assert contract.amount_unpaid == Decimal("10000.00")
+
+        # add_payment_record:归一后追加新条目并自愈写回 paid_record
+        contract = ContractService.add_payment_record("C001", Decimal("3000.00"), operator_jobcode="E001")
+        data = json.loads(contract.paid_record)
+        assert isinstance(data["payments"], list) and len(data["payments"]) == 1
+        payment_id = data["payments"][0]["id"]
+        assert contract.amount_paid == Decimal("3000.00")
+
+        # approve:pending → approved,Q-A 口径金额不变
+        contract = ContractService.approve_payment_record("C001", payment_id, operator_jobcode="E001")
+        assert json.loads(contract.paid_record)["payments"][0]["status"] == "approved"
+        assert contract.amount_paid == Decimal("3000.00")
+
+        # delete:软删腾额度,BF-053 重算回落
+        contract = ContractService.delete_payment_record("C001", payment_id, operator_jobcode="E001")
+        persisted = json.loads(contract.paid_record)
+        assert persisted["payments"][0]["id"] == payment_id  # 持久形态:条目仍在,status=deleted
+        assert persisted["payments"][0]["status"] == "deleted"
+        assert isinstance(persisted["payments"], list)
+        assert contract.amount_paid == Decimal("0.00")

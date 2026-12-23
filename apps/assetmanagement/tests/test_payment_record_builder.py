@@ -133,9 +133,23 @@ class TestParsePaidRecordRuntimeFallback:
         for raw in ("[1, 2]", "5", "null", '"text"'):
             assert _parse_paid_record(raw) == {"payments": []}
 
-    def test_payments_null_form_untouched(self):
-        # # KNOWN: 原形态不加固、不漂移,原样返回(下游崩溃路径为既有缺陷,另批处理)
-        assert _parse_paid_record('{"payments": null}') == {"payments": None}
+    def test_payments_null_form_normalized_to_empty_list(self):
+        # BF-242: payments 非 list 形态(null/str/int/dict)一律归一为 []
+        assert _parse_paid_record('{"payments": null}') == {"payments": []}
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '{"payments": null}',
+            '{"payments": "abc"}',
+            '{"payments": 123}',
+            '{"payments": {}}',
+            '{"total_paid": 100}',
+        ],
+    )
+    def test_payments_field_always_normalized_to_list(self, raw):
+        result = _parse_paid_record(raw)
+        assert isinstance(result["payments"], list)
 
     def test_text_branch_builds_pending_entries_with_now_created_at(self):
         # 【G5】运行期文本回退 = pending + created_at=now(非 recorded_at)

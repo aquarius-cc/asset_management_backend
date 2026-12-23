@@ -24,6 +24,7 @@ from apps.notification.models import Notification
 from apps.notification.services import send_notification_sync
 from apps.usermanagement.models import Department, Employee, EmployeeRole, EmployeeStatus
 from core.tests import TEST_PASSWORD
+from utils.datetime_utils import isoformat_cst
 
 
 User = get_user_model()
@@ -501,7 +502,7 @@ class TestSendNotificationAsync:
         assert data["priority"] == "high"
         assert data["related_asset_code"] == "AST900"
         assert data["related_url"] == "/assets/AST900"
-        assert data["created_at"] == n.created_at.isoformat()
+        assert data["created_at"] == isoformat_cst(n.created_at)
 
     @patch("apps.notification.services.notification_service.get_channel_layer")
     def test_ws_payload_consistent_with_push_notification_ws(self, mock_channel):

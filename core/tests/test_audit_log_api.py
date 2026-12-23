@@ -186,6 +186,21 @@ def test_permission_control(audit_log, request):
 
 
 # =====================================================================
+# BF-247 时间契约:operation_time 输出 +08:00 且与 DB 同一瞬时
+# =====================================================================
+
+
+def test_operation_time_is_cst_and_same_instant(auditor_client, audit_log):
+    """BF-247 发现 3 收口:详情端点 operation_time 为 CST 串且与库值同一瞬时"""
+    resp = auditor_client.get(f"/api/v1/audit-logs/{audit_log.pk}/")
+    assert resp.status_code == 200
+    raw = resp.data["data"]["operation_time"]
+    assert raw.endswith("+08:00")
+    audit_log.refresh_from_db()
+    assert datetime.fromisoformat(raw) == audit_log.operation_time
+
+
+# =====================================================================
 # AuditLogQueryService 单元测试(与权限无关)
 # =====================================================================
 

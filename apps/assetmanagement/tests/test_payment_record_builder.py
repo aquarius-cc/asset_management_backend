@@ -20,6 +20,7 @@ from apps.assetmanagement.services.payment_record import (
     calculate_amount_unpaid,
     sum_active_paid,
 )
+from utils.datetime_utils import isoformat_cst
 
 
 class TestBuildPaymentEntry:
@@ -30,7 +31,7 @@ class TestBuildPaymentEntry:
         fixed = timezone.now()
         with patch("django.utils.timezone.now", return_value=fixed):
             entry = build_payment_entry(Decimal("100.00"))
-        assert entry["created_at"] == fixed.isoformat()
+        assert entry["created_at"] == isoformat_cst(fixed)
 
     def test_explicit_created_at_preserved_verbatim(self):
         # 0025 回填路径:created_at=recorded_at(+08:00 历史时间戳)不被 now 覆写 [G5]
@@ -159,7 +160,7 @@ class TestParsePaidRecordRuntimeFallback:
             result = _parse_paid_record(raw)
         entry = result["payments"][0]
         assert entry["status"] == "pending"
-        assert entry["created_at"] == fixed.isoformat()
+        assert entry["created_at"] == isoformat_cst(fixed)
         assert entry["date"] == "2024-01-15"
         assert entry["amount"] == "10000.00"
         assert entry["description"] == "首付款"

@@ -18,6 +18,7 @@ from core.department_scope import (
 
 # 预警类列表统一截断上限(到期预警排序后取前 N;维护提醒保持既有截断语义)
 _ALERT_LIMIT = 50
+MAX_TREND_SPAN_DAYS = 366  # trend 日期跨度上限(View 400 阈值 + Selector 循环兜底同源)
 
 
 class DashboardSelector:
@@ -215,6 +216,10 @@ class DashboardSelector:
         if start_date and end_date:
             range_start = date.fromisoformat(start_date)
             range_end = date.fromisoformat(end_date)
+            if range_start > range_end:
+                return []
+            if (range_end - range_start).days > MAX_TREND_SPAN_DAYS:
+                range_end = range_start + timedelta(days=MAX_TREND_SPAN_DAYS)
         else:
             range_end = timezone.localdate()  # 【MA-13】CST 日历日
             range_start = range_end - timedelta(days=days)
@@ -231,9 +236,8 @@ class DashboardSelector:
         create_map = {item["date"].isoformat(): item["count"] for item in daily_creates}
 
         trend_data = []
-        current_date = range_start
-        while current_date <= range_end:
-            date_str = current_date.isoformat()
+        for day_offset in range((range_end - range_start).days + 1):
+            date_str = (range_start + timedelta(days=day_offset)).isoformat()
             trend_data.append(
                 {
                     "date": date_str,
@@ -243,7 +247,6 @@ class DashboardSelector:
                     "scrapped": 0,
                 }
             )
-            current_date += timedelta(days=1)
 
         return trend_data
 

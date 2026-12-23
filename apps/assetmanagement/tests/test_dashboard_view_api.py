@@ -62,6 +62,63 @@ class TestDashboardTrend:
         assert response.status_code == status.HTTP_200_OK
         assert len(response.data["data"]) >= 5
 
+    # ---- BF-247 发现 2-1/2-2:trend 日期范围严格校验(原单边传参静默回退 days) ----
+
+    def test_trend_only_start_date_returns_400(self, authenticated_client, asset):
+        """单边传参不再静默回退 days,显式 400"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "2026-01-01"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_only_end_date_returns_400(self, authenticated_client, asset):
+        """单边传参(仅 end_date)显式 400"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"end_date": "2026-01-10"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_empty_date_params_return_400(self, authenticated_client, asset):
+        """空串日期参数视为传参但非法 → 400(不回退 days)"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "", "end_date": ""})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_invalid_date_string_returns_400(self, authenticated_client, asset):
+        """非法日期串 → 400"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "not-a-date", "end_date": "2026-01-10"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_invalid_calendar_day_returns_400(self, authenticated_client, asset):
+        """2026-02-30 非法日历日(正则放行但 fromisoformat 拒) → 400"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "2026-02-30", "end_date": "2026-03-10"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_compact_date_format_returns_400(self, authenticated_client, asset):
+        """20260101 紧凑格式被严格正则拒 → 400(Py3.11 fromisoformat 本会放行)"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "20260101", "end_date": "20260110"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_start_after_end_returns_400(self, authenticated_client, asset):
+        """start_date > end_date → 400(原实现透传 Selector 产生空集 200)"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "2026-01-10", "end_date": "2026-01-01"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_span_367_days_returns_400(self, authenticated_client, asset):
+        """跨度 367 天(2026-01-01 ~ 2027-01-03)超上限 → 400"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "2026-01-01", "end_date": "2027-01-03"})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_trend_span_366_days_ok_with_367_entries(self, authenticated_client, asset):
+        """跨度 366 天(2026-01-01 ~ 2027-01-02)放行,返回 367 个日条目"""
+        url = reverse("dashboard-trend")
+        response = authenticated_client.get(url, {"start_date": "2026-01-01", "end_date": "2027-01-02"})
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data["data"]) == 367
+
 
 @pytest.mark.django_db
 class TestDashboardDepartmentDistribution:

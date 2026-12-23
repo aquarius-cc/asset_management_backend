@@ -17,6 +17,7 @@ from typing import Any
 
 from django.utils import timezone
 
+from utils.datetime_utils import isoformat_cst
 from utils.payment_record import quantize_amount
 
 
@@ -46,7 +47,7 @@ def build_payment_entry(
         "description": description,
         "payment_method": payment_method,
         "status": status,
-        "created_at": created_at if created_at is not None else timezone.now().isoformat(),
+        "created_at": created_at if created_at is not None else isoformat_cst(),
     }
 
 

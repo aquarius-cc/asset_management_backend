@@ -18,6 +18,7 @@ from django.db import transaction
 from apps.notification.models import Notification
 from core.error_reporting import exception_type
 from core.metrics import NOTIFICATION_DEAD_LETTER
+from utils.datetime_utils import isoformat_cst
 
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ def push_notification_ws(notification: Notification) -> None:
                     "priority": notification.priority,
                     "related_asset_code": notification.related_asset_code,
                     "related_url": notification.related_url,
-                    "created_at": notification.created_at.isoformat(),
+                    "created_at": isoformat_cst(notification.created_at),
                 },
             },
         )
@@ -250,7 +251,7 @@ async def send_notification(
                     "priority": priority,
                     "related_asset_code": related_asset_code,
                     "related_url": related_url,
-                    "created_at": notification.created_at.isoformat(),
+                    "created_at": isoformat_cst(notification.created_at),
                 },
             },
         )

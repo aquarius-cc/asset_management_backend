@@ -38,6 +38,7 @@ from core.mixins import ResponseWrapperMixin
 from core.models_audit import AuditLog
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsAuditorOrAdmin, is_system_admin
+from utils.datetime_utils import isoformat_cst
 from utils.response_utils import error_response, success_response
 
 
@@ -68,7 +69,7 @@ class AuditLogSerializer:
             "operation_type": log.operation_type,
             "operation_type_display": log.get_operation_type_display(),  # type: ignore[attr-defined]
             "logging_id": log.logging_id,
-            "operation_time": log.operation_time.isoformat() if log.operation_time else None,
+            "operation_time": isoformat_cst(log.operation_time) if log.operation_time else None,
             "operator_jobcode": log.operator_jobcode,
             "operator_name": log.operator_name,
             "before_data": log.before_data,

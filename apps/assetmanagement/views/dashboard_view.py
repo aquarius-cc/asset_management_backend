@@ -2,6 +2,8 @@
 仪表盘视图集
 """
 
+import re
+from datetime import date
 from typing import Any
 
 from django.http import QueryDict
@@ -10,16 +12,51 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     extend_schema,
 )
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.assetmanagement.selectors import DashboardSelector
+from apps.assetmanagement.selectors.dashboard_selector import MAX_TREND_SPAN_DAYS
 from apps.assetmanagement.serializers import DashboardStatSerializer  # type: ignore[attr-defined]
 from core.mixins import LoggingMixin
 from core.permissions import can_view_asset_purchase_price, is_system_admin
-from utils.response_utils import success_response
+from utils.response_utils import error_response, success_response
+
+
+# AI_REVIEW_NEEDED: regex validation required
+_STRICT_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _parse_strict_date(raw: str, param_name: str) -> date:
+    """严格解析 YYYY-MM-DD:拒空值/紧凑格式/非法日历日,非法抛 ValueError。"""
+    # AI_REVIEW_NEEDED: regex validation required
+    if not _STRICT_DATE_RE.fullmatch(raw):
+        raise ValueError(f"{param_name} 必须为 YYYY-MM-DD 格式")
+    try:
+        return date.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"{param_name} 必须为合法日期") from exc
+
+
+def _parse_trend_date_range(query_params: QueryDict) -> tuple[date, date] | None:
+    """解析 trend 日期范围;两参数均缺席返回 None(走 days 模式)。"""
+    has_start = "start_date" in query_params
+    has_end = "end_date" in query_params
+    if not has_start and not has_end:
+        return None
+    if has_start != has_end:
+        raise ValueError("start_date 与 end_date 必须同时传入")
+    if len(query_params.getlist("start_date")) > 1 or len(query_params.getlist("end_date")) > 1:
+        raise ValueError("start_date 与 end_date 不得重复传参")
+    start = _parse_strict_date(query_params.get("start_date") or "", "start_date")
+    end = _parse_strict_date(query_params.get("end_date") or "", "end_date")
+    if start > end:
+        raise ValueError("start_date 不得晚于 end_date")
+    if (end - start).days > MAX_TREND_SPAN_DAYS:
+        raise ValueError(f"查询跨度不得超过 {MAX_TREND_SPAN_DAYS} 天")
+    return start, end
 
 
 def _limit_parameter() -> OpenApiParameter:
@@ -98,10 +135,16 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
 
     @action(detail=False, methods=["get"])
     def trend(self, request: Any) -> Response:
-        start_date = request.query_params.get("start_date")
-        end_date = request.query_params.get("end_date")
-        if start_date and end_date:
-            result = DashboardSelector.get_asset_trend(request.user, start_date=start_date, end_date=end_date)
+        # BF-247 发现 2-1/2-2:原实现单边传参静默回退 days(:103),收口为显式 400 校验
+        try:
+            date_range = _parse_trend_date_range(request.query_params)
+        except ValueError as exc:
+            return error_response(message=str(exc), status_code=status.HTTP_400_BAD_REQUEST)
+        if date_range is not None:
+            start, end = date_range
+            result = DashboardSelector.get_asset_trend(
+                request.user, start_date=start.isoformat(), end_date=end.isoformat()
+            )
         else:
             days = _parse_int_param(request.query_params, "days", 30, 365)
             result = DashboardSelector.get_asset_trend(request.user, days=days)

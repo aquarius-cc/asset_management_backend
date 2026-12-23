@@ -388,6 +388,17 @@ class TestDashboardSelector:
         assert "recovered" in result[0]
         assert "scrapped" in result[0]
 
+    def test_get_asset_trend_span_clamped_to_367(self, asset, full_scope_user):
+        """BF-247 Selector 兜底:10 年区间被钳位,条目数 ≤ 367(View 已 400,此层防绕过)"""
+        result = DashboardSelector.get_asset_trend(full_scope_user, start_date="2015-01-01", end_date="2025-01-01")
+        assert len(result) <= 367
+        assert result[0]["date"] == "2015-01-01"
+
+    def test_get_asset_trend_reversed_range_returns_empty(self, asset, full_scope_user):
+        """BF-247 Selector 兜底:start > end 直接返回空列表(不产生负宽窗口)"""
+        result = DashboardSelector.get_asset_trend(full_scope_user, start_date="2026-01-10", end_date="2026-01-01")
+        assert result == []
+
     def test_get_department_distribution(self, asset, full_scope_user):
         """获取资产按部门分布统计"""
         result = DashboardSelector.get_department_distribution(full_scope_user)

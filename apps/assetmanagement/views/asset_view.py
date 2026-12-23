@@ -9,13 +9,14 @@ from django.http import HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.openapi import OpenApiParameter  # type: ignore[attr-defined]
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema, inline_serializer
+from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.filters import OrderingFilter
 from rest_framework.response import Response
 
 from apps.assetmanagement.models import Asset
+from apps.assetmanagement.schemas.asset_action_schemas import ASSET_LIST_KEYWORD_PARAMETER
 from apps.assetmanagement.selectors import AssetSelector
 from apps.assetmanagement.serializers import (
     AssetBatchCreateSerializer,
@@ -51,6 +52,9 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 ASSET_STATUS_MAP = dict(Asset.ASSET_STATUS_CHOICES)
 
 
+@extend_schema_view(
+    list=extend_schema(parameters=[ASSET_LIST_KEYWORD_PARAMETER]),
+)
 class AssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
@@ -81,7 +85,7 @@ class AssetViewSet(  # type: ignore[misc]
         "mark_lost",
     ]
 
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, OrderingFilter]
     filterset_fields = ["asset_current_status", "asset_type_recordcode", "asset_storage_recordcode"]
     ordering_fields = ["asset_code", "asset_entry_date", "asset_purchase_price", "asset_name"]
     ordering = ["-asset_entry_date"]
@@ -191,7 +195,11 @@ class AssetViewSet(  # type: ignore[misc]
         return success_response(message="删除成功")
 
     # page/page_size 不显式声明: spectacular 自动推断分页参数(与旧基线一致), 显式声明仅产生键序噪音
+    # [批次5/5-6] filters=False: 本 action 只读 path 参数 name, 不跑 filter_queryset——
+    # filter_backends 自动发现的 5 个幽灵参数(asset_current_status/asset_storage_recordcode/
+    # asset_type_recordcode/ordering/search)运行时从不消费, 须显式抑制(OS-9 同型)。
     @extend_schema(
+        filters=False,
         parameters=[
             OpenApiParameter(name="name", type=OpenApiTypes.STR, location=OpenApiParameter.PATH, required=True),
         ],

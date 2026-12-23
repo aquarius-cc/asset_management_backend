@@ -21,22 +21,33 @@ search_available）手工读 request.query_params、不跑 filter_queryset，spe
 import pytest
 
 from apps.assetmanagement.models import Asset
+from apps.assetmanagement.schemas.asset_action_schemas import ASSET_LIST_KEYWORD_PARAMETER
 from apps.assetmanagement.selectors.combine_search_params import (
     EXACT_FILTER_KEYS,
     FIELD_FILTER_KEYS,
     STATUS_IN_KEY,
 )
+from apps.assetmanagement.views.asset_view import AssetViewSet
 
 
 COMBINE_SEARCH_URL = "/api/v1/assets/assets/combine_search/"
 SEARCH_URL = "/api/v1/assets/assets/search/"
 SEARCH_AVAILABLE_URL = "/api/v1/assets/assets/search_available/"
+ASSET_LIST_URL = "/api/v1/assets/assets/"
+GET_ASSET_BY_NAME_URL = "/api/v1/assets/assets/get_asset_by_name/{name}/"
 
-# 幽灵参数：filter_backends（DjangoFilterBackend/SearchFilter/OrderingFilter）产物。
-# 三 action 不跑 filter_queryset，这些参数运行时从不消费——声明即「文档有、运行时无」
-# 反向失真（get_asset_by_name 基线 :1853-1905 反例：asset_current_status/
-# asset_storage_recordcode/asset_type_recordcode/ordering/search 五个幽灵）。
-PHANTOM_PARAMS = {"ordering", "search", "asset_type_recordcode", "asset_storage_recordcode"}
+# 幽灵参数：filter_backends（DjangoFilterBackend/SearchFilter/OrderingFilter）产物中
+# **不被任何 action 显式声明覆盖**的键。四端点（三查询 action + get_asset_by_name）
+# 不跑 filter_queryset，这些参数运行时从不消费——声明即「文档有、运行时无」反向失真
+# （get_asset_by_name 基线 :1853-1905 反例：asset_current_status/asset_storage_recordcode/
+# asset_type_recordcode/ordering/search 五个幽灵）。
+# 【批次5 单源化 DR-1】从 AssetViewSet.filterset_fields 运行时推导，但须排除
+# combine_search 白名单已覆盖的键（asset_current_status 在 combine_search 里是合法
+# 声明，不是幽灵）——否则把列表合法 FilterSet 字段误判为四端点幽灵（假阳性）。
+# 排除集 = FIELD_FILTER_KEYS ∪ EXACT_FILTER_KEYS ∪ {STATUS_IN_KEY}（combine_search 白名单单源）。
+PHANTOM_PARAMS = {"ordering", "search"} | (
+    set(AssetViewSet.filterset_fields) - set(FIELD_FILTER_KEYS) - set(EXACT_FILTER_KEYS) - {STATUS_IN_KEY}
+)
 
 # 分页参数：many=True 使 _is_list_view() 为真，CustomPageNumberPagination 自动注入。
 PAGINATION_PARAMS = {"page", "page_size"}
@@ -129,7 +140,10 @@ def test_single_status_param_keeps_model_enum(api_schema):
 # ------------------------------------------------------------------ 反向：幽灵参数缺席
 
 
-@pytest.mark.parametrize("url", [COMBINE_SEARCH_URL, SEARCH_URL, SEARCH_AVAILABLE_URL])
+@pytest.mark.parametrize(
+    "url",
+    [COMBINE_SEARCH_URL, SEARCH_URL, SEARCH_AVAILABLE_URL, GET_ASSET_BY_NAME_URL],
+)
 def test_no_phantom_filter_params(api_schema, url):
     """三 action 不跑 filter_queryset，filter_backends 产物（幽灵参数）必须缺席。
 
@@ -184,3 +198,30 @@ def test_pagination_params_declared_on_all_three(api_schema):
     """三端点均分页（many=True → _is_list_view 为真），page/page_size 必须声明。"""
     for url in (COMBINE_SEARCH_URL, SEARCH_URL, SEARCH_AVAILABLE_URL):
         assert PAGINATION_PARAMS <= _param_names(api_schema, url), url
+
+
+# ------------------------------------------------------------------ 批次5/5-5+5-6：列表与 get_asset_by_name
+
+
+def test_asset_list_params_match_runtime(api_schema):
+    """[批次5/5-5] 列表声明参数集 == filterset_fields ∪ {ordering, keyword} ∪ 分页，search 缺席。
+
+    keyword 运行时消费（asset_view.py get_queryset → AssetSelector.apply_keyword_filter），
+    但不经 FilterSet——须 extend_schema_view 显式声明（OS-3）。SearchFilter 空转
+    （无 search_fields）——search 参数不得再声明（文档超前于运行时 = OS-5 失真）。
+    """
+    expected = set(AssetViewSet.filterset_fields) | {"ordering", ASSET_LIST_KEYWORD_PARAMETER.name} | PAGINATION_PARAMS
+    assert _param_names(api_schema, ASSET_LIST_URL) == expected
+    assert "search" not in _param_names(api_schema, ASSET_LIST_URL)
+
+
+def test_get_asset_by_name_params_and_response(api_schema):
+    """[批次5/5-6] get_asset_by_name 精确断言：仅 name path + 分页，响应 PaginatedAssetDetailList。
+
+    filters=False 抑制 filter_backends 自动发现（三查询 action 同型，OS-9）；
+    响应 many=True → PaginatedAssetDetailList / results item AssetDetail（与运行时
+    AssetDetailSerializer(page, many=True) 一致）。
+    """
+    assert _param_names(api_schema, GET_ASSET_BY_NAME_URL) == {"name"} | PAGINATION_PARAMS
+    assert _response_ref(api_schema, GET_ASSET_BY_NAME_URL) == "#/components/schemas/PaginatedAssetDetailList"
+    assert _results_item_ref(api_schema, GET_ASSET_BY_NAME_URL) == "#/components/schemas/AssetDetail"

@@ -130,8 +130,15 @@ def build_search_available_schema() -> dict[str, Any]:
 ASSET_STATUS_VALUES: tuple[str, ...] = tuple(Asset.AssetStatus.values)
 assert frozenset(ASSET_STATUS_VALUES) == VALID_ASSET_STATUSES, "状态枚举权威源与白名单模块漂移"
 
+#: [批次5/5-5] 资产列表 keyword 参数声明常量。list 跑 DjangoFilterBackend + keyword
+#: 运行时消费（asset_view.py get_queryset → AssetSelector.apply_keyword_filter），
+#: 但 keyword 不经 FilterSet——须显式声明（OS-3「自动注入无法表达的语义」）。
+#: 常量导出本身不改变生成的 schema；接入 View 由 asset_view.py 的 extend_schema_view 完成。
+ASSET_LIST_KEYWORD_PARAMETER = _query_param("keyword")
+
 # extend_schema 仅 re-export 供 mixin 引用（避免 mixin 重复导入 drf_spectacular）
 __all__ = [
+    "ASSET_LIST_KEYWORD_PARAMETER",
     "ASSET_STATUS_VALUES",
     "build_combine_search_schema",
     "build_search_available_schema",

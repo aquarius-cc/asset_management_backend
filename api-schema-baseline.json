@@ -553,6 +553,14 @@
                         "description": "后端生成的全局唯一编码,用于外键引用"
                     },
                     {
+                        "in": "query",
+                        "name": "keyword",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "关键词（宽口径模糊搜索）"
+                    },
+                    {
                         "name": "ordering",
                         "required": false,
                         "in": "query",
@@ -577,15 +585,6 @@
                         "description": "每页返回的结果数量。",
                         "schema": {
                             "type": "integer"
-                        }
-                    },
-                    {
-                        "name": "search",
-                        "required": false,
-                        "in": "query",
-                        "description": "搜索关键词。",
-                        "schema": {
-                            "type": "string"
                         }
                     }
                 ],
@@ -1976,61 +1975,12 @@
                 "description": "支持 pk(数字)和 recordcode(字符串)双模式查找的 get_object()。\n\n子类必须设置 lookup_field = \"recordcode\"(或其变体如 \"asset_recordcode__asset_code\")。",
                 "parameters": [
                     {
-                        "in": "query",
-                        "name": "asset_current_status",
-                        "schema": {
-                            "type": "string",
-                            "x-spec-enum-id": "32fce4769e9ee169",
-                            "title": "资产当前状态",
-                            "enum": [
-                                "broken",
-                                "damaged",
-                                "in_store",
-                                "in_use",
-                                "lost",
-                                "recycled_pending",
-                                "repairing",
-                                "scrapped"
-                            ]
-                        },
-                        "description": "资产状态:在库/已回收待发放/在用/已损坏/维修中/已遗失/待报废/已报废\n\n* `in_store` - 在库\n* `in_use` - 在用\n* `recycled_pending` - 已回收待发放\n* `broken` - 已损坏\n* `repairing` - 维修中\n* `lost` - 已遗失\n* `damaged` - 待报废\n* `scrapped` - 已报废"
-                    },
-                    {
-                        "in": "query",
-                        "name": "asset_storage_recordcode",
-                        "schema": {
-                            "type": "string",
-                            "nullable": true,
-                            "title": "记录编码"
-                        },
-                        "description": "后端生成的全局唯一编码,用于外键引用"
-                    },
-                    {
-                        "in": "query",
-                        "name": "asset_type_recordcode",
-                        "schema": {
-                            "type": "string",
-                            "nullable": true,
-                            "title": "记录编码"
-                        },
-                        "description": "后端生成的全局唯一编码,用于外键引用"
-                    },
-                    {
                         "in": "path",
                         "name": "name",
                         "schema": {
                             "type": "string"
                         },
                         "required": true
-                    },
-                    {
-                        "name": "ordering",
-                        "required": false,
-                        "in": "query",
-                        "description": "用于排序结果的字段。",
-                        "schema": {
-                            "type": "string"
-                        }
                     },
                     {
                         "name": "page",
@@ -2048,15 +1998,6 @@
                         "description": "每页返回的结果数量。",
                         "schema": {
                             "type": "integer"
-                        }
-                    },
-                    {
-                        "name": "search",
-                        "required": false,
-                        "in": "query",
-                        "description": "搜索关键词。",
-                        "schema": {
-                            "type": "string"
                         }
                     }
                 ],
@@ -19012,9 +18953,9 @@
                     },
                     "contract_code": {
                         "type": "string",
+                        "readOnly": true,
                         "title": "合同编号",
-                        "description": "合同唯一编码",
-                        "maxLength": 50
+                        "description": "合同唯一编码"
                     },
                     "contract_name": {
                         "type": "string",
@@ -19193,6 +19134,7 @@
                 "required": [
                     "amount_paid",
                     "amount_unpaid",
+                    "contract_code",
                     "paid_record",
                     "recordcode"
                 ]
@@ -19201,13 +19143,6 @@
                 "type": "object",
                 "description": "合同更新序列化器\n用途:update, partial_update action\n特点:写入字段,recordcode 只读",
                 "properties": {
-                    "contract_code": {
-                        "type": "string",
-                        "minLength": 1,
-                        "title": "合同编号",
-                        "description": "合同唯一编码",
-                        "maxLength": 50
-                    },
                     "contract_name": {
                         "type": "string",
                         "minLength": 1,
@@ -24224,13 +24159,6 @@
                 "type": "object",
                 "description": "合同更新序列化器\n用途:update, partial_update action\n特点:写入字段,recordcode 只读",
                 "properties": {
-                    "contract_code": {
-                        "type": "string",
-                        "minLength": 1,
-                        "title": "合同编号",
-                        "description": "合同唯一编码",
-                        "maxLength": 50
-                    },
                     "contract_name": {
                         "type": "string",
                         "minLength": 1,

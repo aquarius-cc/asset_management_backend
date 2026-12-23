@@ -26793,7 +26793,7 @@
             },
             "UnregisteredAssetDetail": {
                 "type": "object",
-                "description": "未登记资产详情序列化器\n\n用于详情响应,返回完整字段。",
+                "description": "未登记资产详情序列化器\n\n用于详情响应,返回完整字段。\n\n【BF-251 口径①扩展】estimated_value 为 asset_purchase_price 审批前同义字段\n（handlers.py:83），随 PURCHASE_PRICE_FIELDS 剔除面纳入角色门控——非\nsystem_admin 的 retrieve/create/update/batch-create 响应不返回该字段。\n顶层序列化器 __init__ 内 self.context 即构造期传入 context（无嵌套时序问题）。",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -26864,14 +26864,6 @@
                         "nullable": true,
                         "title": "资产类型",
                         "description": "资产的分类(可选,通过 recordcode 关联)"
-                    },
-                    "estimated_value": {
-                        "type": "string",
-                        "format": "decimal",
-                        "pattern": "^-?\\d{0,8}(?:\\.\\d{0,2})?$",
-                        "nullable": true,
-                        "title": "预估价值",
-                        "description": "资产的预估价值(元,可选)"
                     },
                     "related_asset": {
                         "type": "object",

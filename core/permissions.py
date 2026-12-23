@@ -103,11 +103,16 @@ def can_view_asset_purchase_price(user: Any) -> bool:
     asset_admin / regular_user 均不可见——四角色在全部读写响应、导出列与聚合面
     一律不返回该字段。
 
+    【BF-251 扩展 2026-12-23】estimated_value(未登记资产预估价值)为
+    asset_purchase_price 审批前同义字段(unregisteredasset/handlers.py:83 S1 审批
+    直接写入), 随口径①一并纳入剔除面 PURCHASE_PRICE_FIELDS(core/field_visibility.py)。
+    谓词本身不变——换口径仍仅改本函数体。
+
     与 M-22 ip_address(BF-182) 同构: 判定单源复用 is_system_admin, 与前端
     usePermission().isAdmin 严格对称(usePermission.ts:48, isSuperuser 短路)。
 
     fail-closed: user 为 None / 未认证 / 无部门降级用户(get_user_role 返回 None)
-    一律 False。换口径仅改本函数体(拍板记录见 BF-237 账本 §五)。
+    一律 False。换口径仅改本函数体(拍板记录见 BF-237 账本 §五 / BF-251 账本)。
     """
     return is_system_admin(user)
 

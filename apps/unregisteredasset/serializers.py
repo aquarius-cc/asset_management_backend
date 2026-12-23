@@ -26,6 +26,7 @@ from rest_framework import serializers
 from apps.unregisteredasset.constants import UNREGISTERED_UPDATE_ALLOWED_FIELDS
 from apps.unregisteredasset.models import UnregisteredAsset
 from core.batch_mixins import BaseBatchDeleteSerializer
+from core.field_visibility import strip_purchase_price_fields
 
 
 class UnregisteredAssetCreateSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]
@@ -194,7 +195,16 @@ class UnregisteredAssetDetailSerializer(serializers.ModelSerializer):  # type: i
     未登记资产详情序列化器
 
     用于详情响应,返回完整字段。
+
+    【BF-251 口径①扩展】estimated_value 为 asset_purchase_price 审批前同义字段
+    （handlers.py:83），随 PURCHASE_PRICE_FIELDS 剔除面纳入角色门控——非
+    system_admin 的 retrieve/create/update/batch-create 响应不返回该字段。
+    顶层序列化器 __init__ 内 self.context 即构造期传入 context（无嵌套时序问题）。
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        strip_purchase_price_fields(self)
 
     scenario_type_display = serializers.CharField(source="get_scenario_type_display", read_only=True)
     handle_type_display = serializers.CharField(source="get_handle_type_display", read_only=True)

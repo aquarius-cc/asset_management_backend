@@ -347,6 +347,9 @@ class UnregisteredAssetViewSet(  # type: ignore[misc]
             serializer_class=UnregisteredAssetDetailSerializer,
             message=f"批量创建完成,成功 {result['success_count']} 条,失败 {result['fail_count']} 条",
             request_items=items,
+            # 【BF-251】不传 context 时 DetailSerializer 不过门控，非管理员批量
+            # 创建响应会明文回吐 estimated_value（与 BF-237 §五-3 asset_view.py:428 同类）。
+            context={"request": request},
         )
 
     batch_delete_serializer = UnregisteredAssetBatchDeleteSerializer

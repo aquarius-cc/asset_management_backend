@@ -12,9 +12,14 @@ core.permissions.can_view_asset_purchase_price，与前端 usePermission().isAdm
 context 恒空。故嵌套字段必须由**父序列化器**显式剔除（见 strip_nested_purchase_price）。
 顶层序列化器无此问题，__init__ 内 self.context 即构造期传入的 context。
 
-【过声明登记】schema 生成期（spectacular）无 request → 字段保留 → OpenAPI 静态声明
-不变（api-schema-baseline.json 零 diff）；对非管理员属「过声明」，账本 BF-237 §五留痕。
-与 M-22 ip_address（BF-182，asset_crud_serializers.py AssetOperationLogSerializer）同法。
+【schema 基线机制（BF-237 §五 实证订正，推翻旧「零 diff」假设）】spectacular 生成期
+经 drf_spectacular _get_serializer() 主动构造 mock view context（user 非
+system_admin）→ 剔除触发 → 字段从基线移除。故接入门控的序列化器其响应组件在重导
+基线时收缩，属拍板口径的预期成果（BF-237 账本 :12175-12179 实证）。对「运行时已
+剔除但 OAS 响应组件仍声明」的端点（如未登记资产 create/update 响应组件由
+serializer_map 推断、与运行时序列化器不同源）属 BF-237 先例同向的静态过声明，
+账本留痕。与 M-22 ip_address（BF-182，asset_crud_serializers.py
+AssetOperationLogSerializer）同法。
 
 【实例隔离】__deepcopy__ 逐实例重建保证每次父实例化拿到全新子字段实例，类级
 _declared_fields 永不被改动——故本 helper 的 pop 只影响当前响应实例，无跨请求污染。
@@ -30,7 +35,9 @@ from core.permissions import can_view_asset_purchase_price
 #: 采购单价及其派生展示面的字段名（剔除面唯一声明，DR-1）。
 #: total_value 刻意不入列——它是聚合响应键而非序列化器字段，
 #: 门控走 View 注入布尔 + 恒 0 不删键（见 BF-237 账本 §五-5）。
-PURCHASE_PRICE_FIELDS = frozenset({"asset_purchase_price", "price_display"})
+#: 【BF-251 扩展 2026-12-23】estimated_value 为 asset_purchase_price 审批前同义
+#: 字段（unregisteredasset/handlers.py:83 S1 审批直接写入），随口径①一并纳入剔除面。
+PURCHASE_PRICE_FIELDS = frozenset({"asset_purchase_price", "price_display", "estimated_value"})
 
 
 def _should_strip(request: Any) -> bool:
@@ -138,4 +145,7 @@ class PurchasePriceExportColumnMixin(ExportExcelMixin):
         columns = super().get_export_columns(request)
         if can_view_asset_purchase_price(getattr(request, "user", None)):
             return columns
-        return [col for col in columns if col.get("field") != "asset_purchase_price"]
+        # BF-251：遍历剔除面单源而非硬编码单字段——当前两侧导出列仅含
+        # asset_purchase_price（asset_view.py:104），行为逐字节等价；
+        # 遍历常量防未来导出面新增价格字段时漏门控。
+        return [col for col in columns if col.get("field") not in PURCHASE_PRICE_FIELDS]

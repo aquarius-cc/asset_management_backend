@@ -221,7 +221,7 @@ class TestRepairAssetSelector:
     """维修记录选择器测试类"""
 
     def test_get_queryset_for_user(self, asset, user):
-        """RBAC 行级过滤"""
+        """RBAC 行级过滤 + 批次4/发现4: select_related 掩码断言(with_asset_details 预加载)。"""
         _ = RepairAsset.objects.create(
             asset_recordcode=asset,
             repair_date="2024-01-01",
@@ -234,6 +234,8 @@ class TestRepairAssetSelector:
 
         queryset = RepairAssetSelector.get_queryset_for_user(auth_user)
         assert queryset.count() == 1
+        # 批次4/发现4 回归屏障: get_queryset_for_user 须复用 with_asset_details()
+        assert queryset.query.select_related == {"asset_recordcode": {}, "operator_employee": {}}
 
     def test_get_repair_assets_for_list(self, asset, user):
         """获取列表视图的维修记录"""

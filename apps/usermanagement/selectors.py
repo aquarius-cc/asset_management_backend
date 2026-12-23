@@ -288,6 +288,11 @@ class EmployeeSelector:
         return Employee.objects.filter(employee_jobcode=jobcode).exists()
 
     @staticmethod
+    def exists_by_phone(phone: str) -> bool:
+        """【DR-3】手机号唯一性预检(原 EmployeeCreateSerializer 裸 filter().exists() 下沉,行为零变更)"""
+        return Employee.objects.filter(employee_phone=phone).exists()
+
+    @staticmethod
     def get_employee_by_auth_user(auth_user: AuthUser, exclude_jobcode: str) -> Employee | None:
         """【M-50/DR-3】取认证账号绑定的员工(排除指定工号,bind/replace 冲突检查整链下沉)"""
         employee = (
@@ -343,6 +348,11 @@ class DepartmentSelector(DepartmentLockMixin):
         【DR-3】Service 层预检查询收敛至 Selector, 禁止裸 Model.objects.filter。
         """
         return Department.objects.filter(department_code=code).exists()
+
+    @staticmethod
+    def get_existing_codes(codes: list[str]) -> set[str]:
+        """按部门业务编码集合一次取回存在的编码(DR-3: 批量排序预检下沉, 行为零变更)"""
+        return set(Department.objects.filter(department_code__in=codes).values_list("department_code", flat=True))
 
     @staticmethod
     def next_sort_order(parent: Department | None) -> int:

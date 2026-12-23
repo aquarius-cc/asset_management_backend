@@ -7,6 +7,7 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.usermanagement.models import Department, Employee, EmployeeStatus
+from apps.usermanagement.selectors import EmployeeSelector
 from core.batch_mixins import BaseBatchDeleteSerializer
 from core.constants import MAX_BATCH_SIZE as DEFAULT_MAX_BATCH_SIZE
 
@@ -104,13 +105,13 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):  # type: ignore[typ
 
     def validate_employee_jobcode(self, value: str) -> str:
         """验证员工工号唯一性"""
-        if Employee.objects.filter(employee_jobcode=value).exists():
+        if EmployeeSelector.exists_by_jobcode(value):
             raise serializers.ValidationError("员工工号已存在")
         return value
 
     def validate_employee_phone(self, value: str) -> str:
         """验证员工电话唯一性"""
-        if Employee.objects.filter(employee_phone=value).exists():
+        if EmployeeSelector.exists_by_phone(value):
             raise serializers.ValidationError("员工电话已存在")
         return value
 

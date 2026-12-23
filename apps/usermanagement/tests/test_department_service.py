@@ -6,6 +6,7 @@ import threading
 
 import pytest
 from django.db import connection, transaction
+from django.test import TestCase as DjangoTestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -443,7 +444,9 @@ class TestDepartmentSaveCacheInvalidation:
         cache.set(ancestor_key, ["stale-ancestor-list"])
         cache.set(f"dept:{child.recordcode}:descendants", ["stale-self-list"])
 
-        child.save()  # 触发 save 缓存失效逻辑
+        # 批次4/发现6: save() 缓存失效改 on_commit, 须套 capture 执行回调
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            child.save()  # 触发 save 缓存失效逻辑
 
         # 红：原实现 ancestor_path 缺前导 '/' → 祖先键从未被清
         assert cache.get(ancestor_key) is None
@@ -460,8 +463,11 @@ class TestDepartmentSaveCacheInvalidation:
             path="/no/such/ancestor/ORPHAN",
             level=3,
         )
+        # 批次4/发现6: warning 由回调内 collect_ancestor_recordcodes() 发出,
+        # caplog.at_level 须包住 capture 块, 否则回调执行时 caplog 已退出(零记录)
         with caplog.at_level(logging.WARNING, logger=svc_logger.name):
-            orphan.save()
+            with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+                orphan.save()
         records = [r for r in caplog.records if "祖先部门不存在" in r.getMessage()]
         assert len(records) >= 1
         assert "ancestor_path=/no" in records[0].getMessage()

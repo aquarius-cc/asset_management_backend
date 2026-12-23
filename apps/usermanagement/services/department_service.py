@@ -235,7 +235,7 @@ class DepartmentService:
                 # 【BF-204】已是根部门(None→None): 同父 no-op, 不改序号
                 return department
             result = DepartmentService._move_to_root(department, old_path, old_level)
-            DepartmentService._invalidate_ancestors_cache(old_ancestor_codes)
+            transaction.on_commit(lambda: DepartmentService._invalidate_ancestors_cache(old_ancestor_codes))
             DepartmentService._log_move_audit(
                 department, old_parent_code, old_path, old_level, operator_jobcode, operator_name
             )
@@ -272,7 +272,7 @@ class DepartmentService:
         DepartmentService._update_children_paths_and_levels(department, old_path, old_level)
 
         # [M-07] 失效旧祖先链缓存
-        DepartmentService._invalidate_ancestors_cache(old_ancestor_codes)
+        transaction.on_commit(lambda: DepartmentService._invalidate_ancestors_cache(old_ancestor_codes))
 
         return department
 

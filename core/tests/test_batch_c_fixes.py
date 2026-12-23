@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 from django.core.cache import cache
 from django.db import IntegrityError
+from django.test import TestCase as DjangoTestCase
 from rest_framework import permissions
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 
@@ -241,7 +242,11 @@ class TestM07DepartmentCacheInvalidation:
     """M-07: move_department 后旧祖先链的 descendants 缓存必须失效"""
 
     def test_move_invalidates_old_ancestor_cache(self, db):
-        """移动部门后, 旧祖先的 descendants 缓存被清除"""
+        """移动部门后, 旧祖先的 descendants 缓存被清除。
+
+        批次4/发现6: move_department 内 :238/:275 旧祖先链失效改 on_commit,
+        须套 capture 执行回调(预热与 path 断言保持在 capture 块外)。
+        """
         # 构建: root_a -> child_b -> grandchild_c
         root_a = Department.objects.create(
             department_code="M7ROOT", department_name="根A", department_information="", level=0, path="/M7ROOT"
@@ -263,7 +268,7 @@ class TestM07DepartmentCacheInvalidation:
             path="/M7ROOT/M7CHILD/M7GC",
         )
 
-        # 预热 root_a 的 descendants 缓存
+        # 预热 root_a 的 descendants 缓存(capture 块外)
         _ = root_a.get_all_descendants()
         cache_key = f"dept:{root_a.recordcode}:descendants"
         assert cache.get(cache_key) is not None
@@ -272,17 +277,22 @@ class TestM07DepartmentCacheInvalidation:
         Department.objects.create(
             department_code="M7NEWROOT", department_name="新根", department_information="", level=0, path="/M7NEWROOT"
         )
-        DepartmentService.move_department("M7CHILD", "M7NEWROOT")
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            DepartmentService.move_department("M7CHILD", "M7NEWROOT")
 
         # 旧祖先 root_a 的缓存必须已失效
         assert cache.get(cache_key) is None
 
-        # grandchild_c 的 path 应已更新
+        # grandchild_c 的 path 应已更新(capture 块外)
         grandchild_c.refresh_from_db()
         assert grandchild_c.path == "/M7NEWROOT/M7CHILD/M7GC"
 
     def test_move_to_root_invalidates_old_ancestor_cache(self, db):
-        """移动为根部门时, 旧祖先缓存也失效"""
+        """移动为根部门时, 旧祖先缓存也失效。
+
+        批次4/发现6: move_department 内 :238 旧祖先链失效改 on_commit,
+        须套 capture 执行回调。
+        """
         root_a = Department.objects.create(
             department_code="M7R2", department_name="根", department_information="", level=0, path="/M7R2"
         )
@@ -299,7 +309,8 @@ class TestM07DepartmentCacheInvalidation:
         cache_key = f"dept:{root_a.recordcode}:descendants"
         assert cache.get(cache_key) is not None
 
-        DepartmentService.move_department("M7C2", None)
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            DepartmentService.move_department("M7C2", None)
 
         assert cache.get(cache_key) is None
 

@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from apps.usermanagement.constants import DEPARTMENT_UPDATE_ALLOWED_FIELDS
 from apps.usermanagement.models import Department
+from apps.usermanagement.selectors import DepartmentSelector
 from core.batch_mixins import BaseBatchDeleteSerializer
 from core.constants import MAX_BATCH_SIZE as DEFAULT_MAX_BATCH_SIZE
 
@@ -174,9 +175,7 @@ class DepartmentBatchSortSerializer(serializers.Serializer):  # type: ignore[typ
         if len(codes) != len(set(codes)):
             raise serializers.ValidationError("排序项中存在重复的部门编码")
 
-        existing_codes = set(
-            Department.objects.filter(department_code__in=codes).values_list("department_code", flat=True)
-        )
+        existing_codes = DepartmentSelector.get_existing_codes(codes)
 
         invalid_codes = set(codes) - existing_codes
         if invalid_codes:

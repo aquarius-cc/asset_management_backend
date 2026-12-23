@@ -17,8 +17,10 @@ class RepairAssetSelector:
 
     @staticmethod
     def get_queryset_for_user(user: Any) -> QuerySet[RepairAsset]:
-        """RBAC 行级过滤"""
-        return get_asset_linked_queryset_for_user(user, RepairAsset.objects.filter(is_deleted=False))
+        """RBAC 行级过滤 + 复用 with_asset_details() 预加载 asset_recordcode/operator_employee"""
+        return get_asset_linked_queryset_for_user(
+            user, RepairAsset.objects.with_asset_details().filter(is_deleted=False)
+        )
 
     @staticmethod
     def get_repair_assets_for_list() -> QuerySet[RepairAsset]:

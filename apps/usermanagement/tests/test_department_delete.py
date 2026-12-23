@@ -194,12 +194,17 @@ class TestDeleteDepartmentCacheInvalidation:
     """B1a 缓存端到端锚:delete_department → save 钩子 → descendants 缓存键被清。"""
 
     def test_delete_child_invalidates_self_and_parent_cache(self, department, child_department):
-        """删子部门 → 子自身键 + 父键同清(save 钩子链路端到端直证)。"""
+        """删子部门 → 子自身键 + 父键同清(save 钩子链路端到端直证)。
+
+        批次4/发现6: delete_department 内 save() 缓存失效改 on_commit,
+        单层 capture 同时覆盖 save 缓存回调与审计回调(勿套双层)。
+        """
         parent_key = descendants_cache_key(department.recordcode)
         child_key = descendants_cache_key(child_department.recordcode)
         cache.set(parent_key, ["STALE_PARENT"], 300)
         cache.set(child_key, ["STALE_CHILD"], 300)
-        DepartmentService.delete_department(child_department)
+        with DjangoTestCase.captureOnCommitCallbacks(execute=True):
+            DepartmentService.delete_department(child_department)
         assert cache.get(parent_key) is None
         assert cache.get(child_key) is None
 

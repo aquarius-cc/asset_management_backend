@@ -5,7 +5,7 @@
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import models
+from django.db import models, transaction
 
 from apps.usermanagement.utils.department_cache import (
     descendants_cache_key,
@@ -99,10 +99,14 @@ class Department(BaseModel):
         Model 不再反向调用 DepartmentService 私有成员。
         [v2.2 决策] 失效时机在 save 之后:cache-aside 竞态窗口反转为
         「误删新值 → 下次读回填(自愈)」,优于「先删后存」的「旧值驻留至 TTL」。
+        [批次4/发现6] 失效注册延至 transaction.on_commit: 不在 atomic 持锁期
+        同步查 Redis/祖先链, 且事务回滚时不提前失效缓存。
         """
         super().save(*args, **kwargs)
         # [BF-214] recordcode 由 BaseModel.save 生成, save 后运行时必非 None, str() 仅做 mypy 收窄
-        invalidate_self_and_ancestors_cache(str(self.recordcode), self.path)
+        recordcode = str(self.recordcode)
+        path = str(self.path)
+        transaction.on_commit(lambda: invalidate_self_and_ancestors_cache(recordcode, path))
 
     def clean(self) -> None:
         """

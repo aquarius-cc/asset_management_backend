@@ -60,8 +60,10 @@ class AuthUserViewSet(viewsets.ModelViewSet):  # type: ignore[type-arg]
     lookup_field = "auth_id"
 
     def get_queryset(self) -> "QuerySet[AuthUser]":
-        """MA-12 两步法：原类属性 AuthUser.objects.all() 迁入此处，读路径行为逐字等价。"""
-        return AuthUser.objects.all()
+        """MA-12 后续：取行唯一入口收敛至 Selector（DR-3）。
+        无 search 时与 AuthUser.objects.all() 逐字等价；list/list_active 本就走
+        Selector，get_object() 的 retrieve/update/destroy 行为不变。"""
+        return AuthUserSelector.list_all_users()
 
     def get_permissions(self) -> list[BasePermission]:
         """

@@ -99,7 +99,11 @@ class UnregisteredAssetViewSet(  # type: ignore[misc]
     - approve: UnregisteredAssetApproveSerializer
     """
 
-    queryset = UnregisteredAsset.objects.all()
+    # 【MA-12 同类闸门】真实取行唯一入口为 get_queryset() →
+    # UnregisteredAssetSelector.get_queryset_for_user（行级隔离 B12）。类属性置
+    # none() 仅作未来 self.queryset 旁路守卫（全仓已实证无真实消费方），
+    # 读路径行为不变。对齐 EmployeeViewSet/AuthUserViewSet 先例。
+    queryset = UnregisteredAsset.objects.none()
     serializer_class = UnregisteredAssetListSerializer
     pagination_class = CustomPageNumberPagination
     # P2-04: 挂 ExportExcelMixin,导出经 resolve_viewset_permissions -> CanExportExcel

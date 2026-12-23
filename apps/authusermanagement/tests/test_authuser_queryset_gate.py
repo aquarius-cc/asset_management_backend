@@ -1,7 +1,8 @@
 """【MA-12】AuthUserViewSet 类属性死闸门治理回归。
 
 两步法约束：类属性置 .none() 作旁路守卫，真实取行口径迁入 get_queryset()
-（返回 AuthUser.objects.all()，读路径行为逐字等价）。
+（MA-12 后续已收编至 AuthUserSelector.list_all_users()，无 search 时与
+AuthUser.objects.all() 逐字等价，DR-3 单源）。
 """
 
 from apps.authusermanagement.models import AuthUser

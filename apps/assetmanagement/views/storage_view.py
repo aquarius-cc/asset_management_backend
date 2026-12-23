@@ -118,7 +118,11 @@ class StorageViewSet(  # type: ignore[misc]
     )
     @action(detail=False, methods=["get"], url_path="statistics")
     def statistics(self, request: Any) -> Response:
-        queryset = self._base_queryset()
+        # 与 list 同口径（审查 6-2 收口；§4.2.1 #11 已登记「聚合可由开放 list 派生」）。
+        # 带 ?keyword= 时统计筛选后的子集（原 _base_queryset() 为全量口径，属分叉）。
+        # 边界：?storage_type= 等声明式筛选仅经 filter_queryset() 作用于 list，
+        # 本 action 不过 filter——该分叉登记在案、不在本批范围。
+        queryset = self.get_queryset()
         total = queryset.count()
         type_stats_qs = queryset.values("storage_type").annotate(count=Count("id")).order_by("storage_type")
         type_dict = dict(Storage.StorageType.choices)

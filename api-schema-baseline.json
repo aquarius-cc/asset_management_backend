@@ -20783,11 +20783,13 @@
                     },
                     "is_active": {
                         "type": "boolean",
+                        "readOnly": true,
                         "title": "是否启用",
                         "description": "控制记录是否激活"
                     },
                     "is_deleted": {
                         "type": "boolean",
+                        "readOnly": true,
                         "default": false,
                         "title": "是否删除",
                         "description": "软删除标记"
@@ -20799,8 +20801,8 @@
                     },
                     "employee_name": {
                         "type": "string",
-                        "title": "员工名称",
-                        "maxLength": 100
+                        "readOnly": true,
+                        "title": "员工名称"
                     },
                     "role": {
                         "enum": [
@@ -20812,6 +20814,7 @@
                         ],
                         "type": "string",
                         "x-spec-enum-id": "fb18e216f924b1e9",
+                        "readOnly": true,
                         "title": "系统角色",
                         "description": "RBAC 角色:system_admin/dept_manager/asset_admin/regular_user/auditor\n\n* `system_admin` - 系统管理员\n* `dept_manager` - 部门经理\n* `asset_admin` - 资产管理员\n* `regular_user` - 普通用户\n* `auditor` - 审计员"
                     },
@@ -20824,27 +20827,28 @@
                         "type": "string",
                         "description": "* `active` - 在职员工\n* `left` - 离职员工\n* `retirement` - 退休员工",
                         "x-spec-enum-id": "1906fb7d005d6f08",
+                        "readOnly": true,
                         "title": "员工状态"
                     },
                     "employee_phone": {
                         "type": "string",
-                        "title": "员工电话",
-                        "maxLength": 15
+                        "readOnly": true,
+                        "title": "员工电话"
                     },
                     "employee_location": {
                         "type": "string",
-                        "title": "员工位置",
-                        "maxLength": 100
+                        "readOnly": true,
+                        "title": "员工位置"
                     },
                     "employee_description": {
                         "type": "string",
+                        "readOnly": true,
                         "nullable": true,
                         "title": "员工描述"
                     },
                     "sort_order": {
                         "type": "integer",
-                        "maximum": 2147483647,
-                        "minimum": -2147483648,
+                        "readOnly": true,
                         "title": "排序顺序",
                         "description": "数字越小排序越靠前,用于控制前端显示顺序"
                     },
@@ -20859,21 +20863,29 @@
                         "type": "integer",
                         "title": "绑定的认证账号",
                         "description": "绑定的认证账号 FK,null 表示未绑定。绑定请通过 EmployeeService.bind_auth_user(),禁止直接写库",
+                        "readOnly": true,
                         "nullable": true
                     }
                 },
                 "required": [
+                    "auth_user",
                     "created_at",
                     "employee_department",
                     "employee_department_code",
                     "employee_department_level",
                     "employee_department_name",
+                    "employee_description",
                     "employee_jobcode",
                     "employee_location",
                     "employee_name",
                     "employee_phone",
+                    "employee_status",
                     "id",
+                    "is_active",
+                    "is_deleted",
                     "recordcode",
+                    "role",
+                    "sort_order",
                     "updated_at"
                 ]
             },

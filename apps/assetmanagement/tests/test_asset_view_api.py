@@ -7,12 +7,14 @@
 """
 
 from decimal import Decimal
+from unittest import mock
 
 import pytest
 from django.urls import reverse
 from rest_framework import status
 
 from apps.assetmanagement.models import Asset, AssetOperationLog
+from apps.assetmanagement.services.asset_service import AssetService
 
 
 @pytest.fixture
@@ -692,3 +694,59 @@ class TestMarkBrokenLostRBAC:
         )
         assert resp.status_code == status.HTTP_200_OK
         assert resp.data["code"] == 0
+
+    def test_mark_broken_passes_user_to_service(self, api_client, asset, department):
+        """BF-250 发现 5: mark_broken View 调用必须透传 user=request.user(BEQ-02 行级校验)。
+
+        补丁前 kwargs 无 user → 红; 补丁后 spy.call_args.kwargs["user"] is user → 绿。
+        force_authenticate(user=user) 下 View 的 request.user 与 user 为同一实例。
+        """
+        user = self._make_role_user("mk_bu", "asset_admin", department, "13800000207")
+        from apps.usermanagement.models import Employee
+
+        manager = Employee.objects.create(
+            employee_jobcode="mk_bu_mgr",
+            employee_name="保管人5",
+            employee_department=department,
+            employee_phone="13800000217",
+        )
+        asset.asset_manager_recordcode = manager
+        asset.save(update_fields=["asset_manager_recordcode"])
+        api_client.force_authenticate(user=user)
+        url = reverse("assets-mark-broken", kwargs={"recordcode": asset.recordcode})
+        with mock.patch.object(AssetService, "mark_asset_broken", wraps=AssetService.mark_asset_broken) as spy:
+            resp = api_client.post(url, {"broken_reason": "透传校验", "broken_description": "x"}, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["code"] == 0
+        assert "user" in spy.call_args.kwargs, (
+            "mark_broken View 调用未透传 user —— Service 层 BEQ-02 行级校验被跳过(BF-250 发现 5)。"
+        )
+        assert spy.call_args.kwargs["user"] is user
+
+    def test_mark_lost_passes_user_to_service(self, api_client, asset, department):
+        """BF-250 发现 5: mark_lost View 调用必须透传 user=request.user(BEQ-02 行级校验)。"""
+        user = self._make_role_user("mk_lu", "asset_admin", department, "13800000208")
+        from apps.usermanagement.models import Employee
+
+        manager = Employee.objects.create(
+            employee_jobcode="mk_lu_mgr",
+            employee_name="保管人6",
+            employee_department=department,
+            employee_phone="13800000218",
+        )
+        asset.asset_manager_recordcode = manager
+        asset.save(update_fields=["asset_manager_recordcode"])
+        api_client.force_authenticate(user=user)
+        url = reverse("assets-mark-lost", kwargs={"recordcode": asset.recordcode})
+        with mock.patch.object(AssetService, "mark_asset_lost", wraps=AssetService.mark_asset_lost) as spy:
+            resp = api_client.post(
+                url,
+                {"lost_reason": "透传校验", "last_known_location": "x", "lost_description": "y"},
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["code"] == 0
+        assert "user" in spy.call_args.kwargs, (
+            "mark_lost View 调用未透传 user —— Service 层 BEQ-02 行级校验被跳过(BF-250 发现 5)。"
+        )
+        assert spy.call_args.kwargs["user"] is user

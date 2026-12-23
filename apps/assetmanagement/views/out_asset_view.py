@@ -80,7 +80,12 @@ class OutAssetViewSet(  # type: ignore[misc]
     export_sheet_name = "出库记录"
 
     def get_permissions(self) -> Any:
-        """RBAC: 写操作需 asset_admin+,读操作需认证"""
+        """RBAC: 写操作需 asset_admin+,读操作需认证
+
+        [BF-250] 本方法为 OutAssetViewSet 权限唯一裁决点: 各 action 的
+        permission_classes 内联覆写已全部删除(cancel_outasset),
+        新增 action 不得再引入内联 permission_classes。
+        """
         return resolve_viewset_permissions(
             self.action, self.admin_actions, IsAssetAdminOrAbove, method=request_method(self)
         )
@@ -329,7 +334,7 @@ class OutAssetViewSet(  # type: ignore[misc]
         records = OutAssetSelector.get_outassets_by_applicant(applicant_jobcode, user=request.user)
         return self._paginate_and_respond(records)
 
-    @action(detail=True, methods=["post"], url_path="cancel", permission_classes=[IsAssetAdminOrAbove])
+    @action(detail=True, methods=["post"], url_path="cancel")
     def cancel_outasset(self, request: Any, recordcode: Any = None) -> Response:
         """POST /out-assets/{recordcode}/cancel/ — 取消出库,恢复资产状态"""
         outasset = self.get_object()

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
-from rest_framework import permissions, serializers, status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 
 from apps.usermanagement.employee_search import keyword_param_description
@@ -197,7 +197,7 @@ class EmployeeQueryActionsMixin:
         ],
         responses={200: EmployeeSerializer(many=True), 400: OpenApiResponse(description="参数错误")},
     )
-    @action(detail=False, methods=["get"], url_path="search", permission_classes=[permissions.IsAuthenticated])
+    @action(detail=False, methods=["get"], url_path="search")
     def global_search(self, request: "Request") -> "Response":
         """
         全局模糊搜索员工(统一格式)

@@ -45,7 +45,7 @@ class EmployeeSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]
             # 【M-03 业务口径锚点】employee_phone 对所有 IsAuthenticated 用户明文返回为
             # 业务确认结论（通讯录按手机号检索为既定诉求，见 docs/BugFixed 活账本 BF-165）。
             # 若未来引入隐私口径，必须同步改造 list(EmployeeSerializer) /
-            # detail(EmployeeDetailSerializer fields="__all__") / search(global_search
+            # detail(EmployeeDetailSerializer 19 字段显式白名单，BF-250 起) / search(global_search
             # 走 get_serializer_class 默认 EmployeeSerializer) 三处，单点脱敏必被同源端点绕过。
             "employee_location",
             "employee_description",
@@ -75,12 +75,35 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):  # type: ignore[typ
 
     class Meta:
         model = Employee
-        # 【M-03 业务口径锚点】fields="__all__" 含 employee_phone 明文，与列表口径
-        # 同源（业务确认，BF-165）。隐私口径若引入，本序列化器与 EmployeeSerializer
-        # / global_search 必须三处同步改造，否则单点脱敏被同源端点绕过。
-        fields = "__all__"
-        # 【P1-19 修复】Detail 序列化器标记关键字段为只读,防止意外写入
-        read_only_fields = ["id", "recordcode", "employee_jobcode", "employee_department"]
+        # 【P3-只读收敛 BF-250】全仓引用均为响应序列化; 显式白名单与基线 19 字段同序,
+        # 使 read_only_fields = fields 可用(fields="__all__" 为 str 会触发 DRF TypeError)。
+        # 【M-03 业务口径锚点】白名单含 employee_phone 明文, 与列表口径同源(业务确认,
+        # BF-165)。隐私口径若引入, 本序列化器与 EmployeeSerializer / global_search
+        # 必须三处同步改造, 否则单点脱敏被同源端点绕过。
+        fields = [
+            "id",
+            "employee_department_code",
+            "employee_department_name",
+            "employee_department_level",
+            "created_at",
+            "updated_at",
+            "recordcode",
+            "is_active",
+            "is_deleted",
+            "employee_jobcode",
+            "employee_name",
+            "role",
+            "employee_status",
+            "employee_phone",
+            "employee_location",
+            "employee_description",
+            "sort_order",
+            "employee_department",
+            "auth_user",
+        ]
+        # 【BF-250 发现 4 / OP-11 先例】兜底类全字段只读: 本类为详情页响应序列化,
+        # 防将来误用于写路径时 role / auth_user / is_deleted 等字段被直写(提权面)。
+        read_only_fields = fields
 
 
 class EmployeeCreateSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]

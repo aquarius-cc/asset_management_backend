@@ -102,6 +102,10 @@ class EmployeeViewSet(  # type: ignore[misc]
         permission_classes: list[type[permissions.BasePermission]]
         """
         自定义权限:管理员可管理员工,普通用户只能查看
+
+        [BF-250] 本方法为 EmployeeViewSet 权限唯一裁决点: 各 action 的
+        permission_classes 内联覆写已全部删除(global_search), 新增 action
+        不得再引入内联 permission_classes(不生效, 仅制造双源误导)。
         """
         # H2 修复:绑定/解绑操作使用 IsSystemAdmin 而非 IsAdminUser
         if self.action == "export_excel":

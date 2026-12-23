@@ -73,6 +73,10 @@ class AuthUserViewSet(viewsets.ModelViewSet):  # type: ignore[type-arg]
         - 列表和详情页:仅管理员可访问
         - 更新和删除:仅管理员或本人可操作(【MA-11】收编具名权限类,
           对象级检查由 IsSystemAdminOrSelf.has_object_permission 承担,文案逐字不变)
+
+        [BF-250] 本方法为 AuthUserViewSet 权限唯一裁决点: 各 action 的
+        permission_classes 内联覆写已全部删除(list_active), 新增 action
+        不得再引入内联 permission_classes(不生效, 仅制造双源误导)。
         """
         if self.action in ["update", "partial_update", "destroy"]:
             permission_classes = [IsSystemAdminOrSelf]
@@ -163,7 +167,7 @@ class AuthUserViewSet(viewsets.ModelViewSet):  # type: ignore[type-arg]
         return success_response(message="删除成功")
 
     # 【AGENTS 规范 - P3-35】添加获取所有激活用户的 action
-    @action(detail=False, methods=["get"], permission_classes=[IsSystemAdmin])
+    @action(detail=False, methods=["get"])
     def list_active(self, request: Any) -> Response:
         """
         获取所有激活用户

@@ -154,7 +154,7 @@ class EmployeeSelector:
         【订正 2026-09-26】原 docstring 称"供列表接口展示绑定状态"不准确:
         列表序列化器 EmployeeSerializer 无 auth_user 字段(见
         employee_serializers.py fields),绑定关系实际由
-        EmployeeDetailSerializer(fields="__all__") 的详情/retrieve 路径消费。
+        EmployeeDetailSerializer(19 字段显式白名单,BF-250 起) 的详情/retrieve 路径消费。
 
         Returns:
             员工查询集(已 select_related employee_department、auth_user)

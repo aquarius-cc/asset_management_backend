@@ -413,6 +413,8 @@ class AssetViewSet(  # type: ignore[misc]
             broken_description=request.data.get("broken_description", ""),
             operator_jobcode=resolve_operator(request.user)[0],
             operator_name=resolve_operator(request.user)[1],
+            # 【BF-250 发现 5】透传 user: Service 层 BEQ-02 行级校验依赖(与 found_and_return 对齐)
+            user=request.user,
         )
         return success_response(
             data=AssetDetailSerializer(broken_record.asset_recordcode, context={"request": request}).data,
@@ -430,6 +432,8 @@ class AssetViewSet(  # type: ignore[misc]
             lost_description=request.data.get("lost_description", ""),
             operator_jobcode=resolve_operator(request.user)[0],
             operator_name=resolve_operator(request.user)[1],
+            # 【BF-250 发现 5】透传 user: Service 层 BEQ-02 行级校验依赖(与 found_and_return 对齐)
+            user=request.user,
         )
         return success_response(
             data=AssetDetailSerializer(lost_record.asset_recordcode, context={"request": request}).data,

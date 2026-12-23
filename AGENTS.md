@@ -1,10 +1,10 @@
 
 ---
 
-### 📄 文档 2：后端子引擎 `/asset_management_backend/AGENTS.md` (v9.3.4)
+### 📄 文档 2：后端子引擎 `/asset_management_backend/AGENTS.md` (v9.3.5)
 
 # 后端 AI 执行子引擎配置 (Backend Engine)
-> 版本：v9.3.4 | 最后更新：2026-12-08
+> 版本：v9.3.5 | 最后更新：2026-12-23
 > 职责：Django/DRF 代码生成、ORM 规范、状态机逻辑、后端测试门禁、代码规模与复杂度管控
 
 ## §1 核心执行协议
@@ -113,6 +113,7 @@
 - 涉及数据库表结构重命名 → 触发根级红线。
 
 ## §5 变更日志
+- v9.3.5 (2026-12-23)：**BF-250 三 P3 发现收口（后端子模块代码批，零迁移、零状态机路径改动、零对外响应结构破坏、Service 层零改动）**——① 发现 1：删 5 处失效内联 `@action(permission_classes=...)`（authusermanagement `list_active` / recycle `cancel_recycle`+`reissue` / out_asset `cancel_outasset` / employee_query_actions `global_search`）+ `employee_query_actions.py` 移除无使用点 `permissions` 导入 + 4 处 `get_permissions()` docstring 追加唯一裁决点措辞（M-22-F10 先例）——运行时门槛不变（`resolve_viewset_permissions` 不读 `self.permission_classes`，原声明本就不生效）；② 发现 4：`EmployeeDetailSerializer` Meta 换 19 字段显式白名单（与基线 properties 逐字同序）+ `read_only_fields = fields`（OP-11 先例），6 处注释/文档 `__all__` 字面同步（M-03/BF-165 锚点与 tripwire 断言不动）；③ 发现 5：`asset_view.py` mark_broken/mark_lost 补 `user=request.user`（与 found_and_return 对齐，BEQ-02 `ensure_asset_visible` 校验激活）。测试：新建 `test_viewset_permission_single_source.py`（5 参数化 + 全量扫描双守卫）与 `test_employee_detail_serializer_readonly.py`，`TestMarkBrokenLostRBAC` 加 2 个 spy 透传用例；CT-4 先红后绿（5+8+2 failed → 全绿，定向合集 23 passed）。schema 基线重导与代码生成态逐字节一致（仅 EmployeeDetail 新增 10 处 readOnly，既存陈旧漂移一并消除）。门禁：ruff/format/C90/mypy --strict 251 文件/BR-4/BR-6/重复不变量全绿。**§5.4 不触发沙盒期**——无业务规则条文增删、不新增 CI 护栏（G-10 未落地拍板见 complete-patterns A-80）。登记：BF-250（活账本）、A-80（complete-patterns v2.9.99）、根级 AGENTS.md v3.8.5。
 - v9.3.4 (2026-12-08)：**[批次1 订正] §1.3 格式化门禁补 `ruff format --check .` 口径**——CI `backend-lint` 作业实跑**两条独立 ruff 口径**（`ruff check .` lint + `ruff format --check .` 格式化只检不改），原文只载 lint 口径致本地照规则跑 `ruff check` 漏 format。事故实证：批次1 第二段 CI（run 48058206109）format 步骤红——两文件（`authusermanagement/selectors.py` Q 链多行合并偏好 / `usermanagement/tests/test_role_search_support.py` 跨行函数调用）未格式化，纯格式化订正 d0fc31f（全仓 `ruff format --check .` 已验证 exit 0）。顺带订正本文档既有版本戳漂移（索引行 v9.3.2 滞后头部 v9.3.3）。**§5.4 适用性**：本条属门禁口径补全（补齐 CI 既有强制项的文档记载，非新增/收紧——CI 早已跑 format），与 v9.3.1「同步根级/护栏索引」先例同类，不触发沙盒期。
 - v9.3.3 (2026-10-12)：同步 `backend-testing-rules.md` T7 v1.7（C批终态，人工审批双重门禁方案）——§1.3 变异测试条目改为双重门禁口径：① 绝对红线 `score ≥ 80.0`（硬地板）；② 相对基线 `score ≥ mutmut-baseline.json` 现值（防滑斜坡，防 80~基线区间静默回归）。顺带修正 v9.3.2 残留的「当前基线 68.6064」漂移——现行基线 83.25676365492598（CI 实证 run 38224467353）。沙盒期已解除（C批补测抬分达 80% 红线，用户审批 2026-10-12）。本次为恢复既定红线，非新增/收紧，不触发新 14 日沙盒期。
 

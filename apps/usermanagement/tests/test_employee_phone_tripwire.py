@@ -9,7 +9,7 @@ IsAuthenticated 用户明文返回——通讯录按手机号检索为既定诉�
 
 本文件锁定「三处口径一致」这一不变量：
 - list   : EmployeeSerializer（fields 白名单含 employee_phone）
-- detail : EmployeeDetailSerializer（fields="__all__"）
+- detail : EmployeeDetailSerializer（19 字段显式白名单，BF-250 起）
 - search : global_search（get_serializer_class 默认 EmployeeSerializer）
 
 未来任一侧被单独改动（如仅列表脱敏），本测试立即报警；

@@ -86,7 +86,12 @@ class RecycleAssetViewSet(  # type: ignore[misc]
     export_sheet_name = "回收记录"
 
     def get_permissions(self) -> Any:
-        """RBAC: 写操作需 IsAssetAdminOrAbove+,读操作需认证"""
+        """RBAC: 写操作需 IsAssetAdminOrAbove+,读操作需认证
+
+        [BF-250] 本方法为 RecycleAssetViewSet 权限唯一裁决点: 各 action 的
+        permission_classes 内联覆写已全部删除(cancel_recycle / reissue),
+        新增 action 不得再引入内联 permission_classes。
+        """
         return resolve_viewset_permissions(
             self.action, self.admin_actions, IsAssetAdminOrAbove, method=request_method(self)
         )
@@ -237,7 +242,7 @@ class RecycleAssetViewSet(  # type: ignore[misc]
     # RBAC 行级隔离(B12): 批量删除传 user, Service 内对跨部门不可见记录按不存在处理
     batch_delete_passes_user = True
 
-    @action(detail=True, methods=["post"], url_path="cancel", permission_classes=[IsAssetAdminOrAbove])
+    @action(detail=True, methods=["post"], url_path="cancel")
     def cancel_recycle(self, request: Any, recordcode: Any = None) -> Response:
         """POST /recycle-assets/{recordcode}/cancel/ — 取消回收,恢复资产到在用状态"""
         recycle = self.get_object()
@@ -256,7 +261,7 @@ class RecycleAssetViewSet(  # type: ignore[misc]
             )
         return success_response(message="取消回收成功,资产状态已恢复为在用")
 
-    @action(detail=True, methods=["post"], url_path="reissue", permission_classes=[IsAssetAdminOrAbove])
+    @action(detail=True, methods=["post"], url_path="reissue")
     def reissue(self, request: Any, recordcode: Any = None) -> Response:
         """POST /recycle-assets/{recordcode}/reissue/ — 重新发放已回收资产"""
         # RBAC 行级隔离: 经 get_object() 走 get_queryset_for_user, 跨部门对象 404

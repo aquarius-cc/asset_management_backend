@@ -68,8 +68,8 @@
           "note": "关联的资产类型(通过 recordcode 关联)"
         },
         {
-          "field": "search",
-          "note": "模糊搜索关键字"
+          "field": "keyword",
+          "note": "关键词（宽口径模糊搜索）"
         }
       ]
     },

@@ -41,10 +41,8 @@ class StructuredJSONFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
 
-        # 透传 trace_id(从上下文变量或 extra 中获取)
-        trace_id = getattr(record, "trace_id", None)
-        if trace_id:
-            log_entry["trace_id"] = trace_id
+        # 透传 trace_id:漏挂 TraceIDFilter / 空值时兜底 "-",闭合 OC-2 五字段恒存在
+        log_entry["trace_id"] = getattr(record, "trace_id", None) or "-"
 
         for extra_key in _EXTRA_WHITELIST:
             if hasattr(record, extra_key):

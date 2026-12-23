@@ -80,3 +80,21 @@ def test_exception_payload_only_keeps_type():
 
     assert payload["exception"] == {"type": "RuntimeError"}
     assert "secret" not in json.dumps(payload, ensure_ascii=False)
+
+
+class TestTraceIdAlwaysPresent:
+    """OC-2 五字段恒存在：formatter 不依赖 TraceIDFilter 是否挂上"""
+
+    def test_trace_id_absent_falls_back_to_dash(self):
+        payload = json.loads(StructuredJSONFormatter().format(_record()))
+        assert payload["trace_id"] == "-"
+        assert {"time", "level", "trace_id", "message", "module"} <= payload.keys()
+
+    def test_trace_id_falsy_falls_back_to_dash(self):
+        for raw in ("", None):
+            payload = json.loads(StructuredJSONFormatter().format(_record(trace_id=raw)))
+            assert payload["trace_id"] == "-"
+
+    def test_trace_id_present_is_preserved(self):
+        payload = json.loads(StructuredJSONFormatter().format(_record(trace_id="req-abc-123")))
+        assert payload["trace_id"] == "req-abc-123"

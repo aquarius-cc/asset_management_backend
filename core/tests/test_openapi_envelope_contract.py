@@ -166,7 +166,7 @@ def test_x_envelope_marker_single_point(api_schema: dict[str, Any]) -> None:
 def test_operation_lists_counts(api_schema: dict[str, Any]) -> None:
     by_oid = {str(op.get("operationId", "")) for _, op in _iter_operations(api_schema)}
     assert len(NON_ENVELOPE_OPERATIONS) == 15
-    assert len(ENVELOPE_NO_BODY_OPERATIONS) == 21
+    assert len(ENVELOPE_NO_BODY_OPERATIONS) == 20  # D-17/BF-253 收口移出 v1_notifications_retrieve（21→20）
     assert len(by_oid) == 266
     assert NON_ENVELOPE_OPERATIONS & ENVELOPE_NO_BODY_OPERATIONS == set()
     assert PHANTOM_OPERATION_IDS & by_oid == set()

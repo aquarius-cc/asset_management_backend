@@ -8,7 +8,7 @@ from apps.notification import views
 
 
 urlpatterns = [
-    path("", views.notification_list, name="notification-list"),
+    path("", views.NotificationListView.as_view(), name="notification-list"),
     path("unread-count/", views.unread_count, name="notification-unread-count"),
     path("<int:notification_id>/read/", views.mark_read, name="notification-mark-read"),
     path("read-all/", views.mark_all_read, name="notification-mark-all-read"),

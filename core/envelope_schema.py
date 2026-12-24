@@ -49,9 +49,11 @@ NON_ENVELOPE_OPERATIONS = frozenset(
     }
 )
 
-# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx）：运行时未定态
-# （auth 五案待 P1 显式收编；notifications/department/role 等待 P2 运行时批次逐个
-# 直证后显式 schema 化）。本批次原则为零新增失真：一律跳过，不臆造 body，不包信封。
+# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx，现余 20 条）：运行时未定态
+# （auth 五案待 P1 显式收编；department/role 等待 P2 运行时批次逐个直证后显式 schema 化；
+# v1_notifications_retrieve 已随 D-17/BF-253 收口移出——列表端点显式 schema 化 +
+# 双向护栏 apps/notification/tests/test_notification_openapi_contract.py 锁定）。
+# 本批次原则为零新增失真：一律跳过，不臆造 body，不包信封。
 ENVELOPE_NO_BODY_OPERATIONS = frozenset(
     {
         "v1_assets_public_scan_retrieve",
@@ -62,7 +64,6 @@ ENVELOPE_NO_BODY_OPERATIONS = frozenset(
         "auth_register",
         "v1_auth_token_refresh_create",
         "v1_auth_token_verify_create",
-        "v1_notifications_retrieve",
         "v1_notifications_read_all_create",
         "v1_notifications_unread_count_retrieve",
         "v1_notifications_read_create",

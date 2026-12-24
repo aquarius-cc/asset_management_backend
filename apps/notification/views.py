@@ -8,13 +8,16 @@
 - POST /api/notifications/read-all/ — 全部标记已读
 """
 
-from typing import NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from apps.notification.schemas import NOTIFICATION_LIST_OPERATION_ID, build_notification_list_parameters
 from apps.notification.selectors import NotificationSelector
 from apps.notification.serializers import NotificationQuerySerializer, NotificationSerializer
 from apps.notification.services import mark_all_notifications_read, mark_notification_read
@@ -48,32 +51,50 @@ def _parse_notification_filters(request: Request) -> _NotificationFilters:
     return cast(_NotificationFilters, dict(serializer.validated_data))
 
 
-@api_view(["GET"])
-@permission_classes([permissions.IsAuthenticated])
-def notification_list(request: Request) -> Response:
-    """获取当前用户通知列表(分页信封, P1-02 重构)"""
-    jobcode = request.user.auth_username  # type: ignore[union-attr]
-    filters = _parse_notification_filters(request)
-    queryset = NotificationSelector.list_for_user(
-        jobcode,
-        is_read=filters.get("is_read"),
-        notification_type=filters.get("notification_type"),
-        priority=filters.get("priority"),
-        keyword=filters.get("keyword"),
+class NotificationListView(APIView):
+    """获取当前用户通知列表(分页信封, P1-02 重构 / D-17 收口)
+
+    D-17 收口(FBV→APIView): 显式挂 pagination_class 使 drf-spectacular 经
+    CustomPageNumberPagination.get_paginated_response_schema 生成 Paginated* 组件
+    (信封单源, 不手写信封防 OS-8 双重包裹); @extend_schema filters=False 抑制
+    全局 DEFAULT_FILTER_BACKENDS(config/settings/base.py:192-196)的 search/ordering
+    幽灵参数; 参数声明从 NotificationQuerySerializer 单源派生(apps/notification/schemas.py)。
+    零运行时行为变更(OS-5): 过滤语义/分页形态/响应信封逐行沿用原 FBV。
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = CustomPageNumberPagination
+
+    @extend_schema(
+        operation_id=NOTIFICATION_LIST_OPERATION_ID,
+        filters=False,
+        parameters=build_notification_list_parameters(),
+        responses={200: NotificationSerializer(many=True)},
     )
+    def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """获取当前用户通知列表(分页信封, P1-02 重构)"""
+        jobcode = request.user.auth_username  # type: ignore[union-attr]
+        filters = _parse_notification_filters(request)
+        queryset = NotificationSelector.list_for_user(
+            jobcode,
+            is_read=filters.get("is_read"),
+            notification_type=filters.get("notification_type"),
+            priority=filters.get("priority"),
+            keyword=filters.get("keyword"),
+        )
 
-    # 统一分页格式: data 为 {count,total_pages,page,page_size,next,previous,results}
-    # (内部已含 success_response 单层信封, 禁止二次包装)
-    paginator = CustomPageNumberPagination()
-    page = paginator.paginate_queryset(queryset, request)
+        # 统一分页格式: data 为 {count,total_pages,page,page_size,next,previous,results}
+        # (内部已含 success_response 单层信封, 禁止二次包装)
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(queryset, request)
 
-    if page is not None:
-        data = [NotificationSerializer(notification).data for notification in page]
-        return paginator.get_paginated_response(data)  # type: ignore[no-any-return]
+        if page is not None:
+            data = [NotificationSerializer(notification).data for notification in page]
+            return paginator.get_paginated_response(data)  # type: ignore[no-any-return]
 
-    # CustomPageNumberPagination 强制分页, 此分支恒不可达(与 operation_log_views 同构兜底)
-    data = [NotificationSerializer(notification).data for notification in queryset]
-    return success_response(data=data)
+        # CustomPageNumberPagination 强制分页, 此分支恒不可达(与 operation_log_views 同构兜底)
+        data = [NotificationSerializer(notification).data for notification in queryset]
+        return success_response(data=data)
 
 
 @api_view(["GET"])

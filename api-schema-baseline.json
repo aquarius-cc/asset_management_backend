@@ -12399,6 +12399,68 @@
             "get": {
                 "operationId": "v1_notifications_retrieve",
                 "description": "获取当前用户通知列表(分页信封, P1-02 重构)",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "is_read",
+                        "schema": {
+                            "type": "boolean"
+                        },
+                        "description": "已读状态过滤（DRF BooleanField 宽词表：t/y/yes/true/on/1 与 f/n/no/false/off/0，大小写不敏感；空串视为不过滤）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "keyword",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "关键词（标题或内容模糊匹配，icontains）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "notification_type",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "approval",
+                                "status_change",
+                                "system"
+                            ]
+                        },
+                        "description": "通知类型（精确匹配；未知值返回空集、不 400）"
+                    },
+                    {
+                        "name": "page",
+                        "required": false,
+                        "in": "query",
+                        "description": "分页结果集中的页码。",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "page_size",
+                        "required": false,
+                        "in": "query",
+                        "description": "每页返回的结果数量。",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "priority",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "high",
+                                "low",
+                                "medium"
+                            ]
+                        },
+                        "description": "优先级（精确匹配；未知值返回空集、不 400）"
+                    }
+                ],
                 "tags": [
                     "v1"
                 ],
@@ -12409,7 +12471,14 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "No response body"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedNotificationList"
+                                }
+                            }
+                        },
+                        "description": ""
                     }
                 }
             }
@@ -22308,6 +22377,75 @@
                     }
                 }
             },
+            "Notification": {
+                "type": "object",
+                "description": "通知序列化器\n\n用于通知列表的序列化,将 notification_type 映射为 type,\n并确保 created_at 使用 ISO 8601 格式。",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "type": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "title": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "通知标题"
+                    },
+                    "message": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "通知内容"
+                    },
+                    "priority": {
+                        "enum": [
+                            "low",
+                            "medium",
+                            "high"
+                        ],
+                        "type": "string",
+                        "description": "* `low` - 低\n* `medium` - 中\n* `high` - 高",
+                        "x-spec-enum-id": "93a7b0f681f423fa",
+                        "readOnly": true,
+                        "title": "优先级"
+                    },
+                    "is_read": {
+                        "type": "boolean",
+                        "readOnly": true,
+                        "title": "已读"
+                    },
+                    "related_asset_code": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "关联资产编码"
+                    },
+                    "related_url": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true,
+                        "title": "关联页面路径"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "created_at",
+                    "id",
+                    "is_read",
+                    "message",
+                    "priority",
+                    "related_asset_code",
+                    "related_url",
+                    "title",
+                    "type"
+                ]
+            },
             "OutAssetCreate": {
                 "type": "object",
                 "description": "出库记录创建序列化器\n用途:create, update, partial_update action\n特点:写入字段,SlugRelatedField 自动转换业务编码为 recordcode",
@@ -23559,6 +23697,56 @@
                                 "type": "array",
                                 "items": {
                                     "$ref": "#/components/schemas/LostAssetList"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "PaginatedNotificationList": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "integer",
+                        "example": 0
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "查询成功"
+                    },
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "count": {
+                                "type": "integer",
+                                "example": 100
+                            },
+                            "total_pages": {
+                                "type": "integer",
+                                "example": 5
+                            },
+                            "page": {
+                                "type": "integer",
+                                "example": 1
+                            },
+                            "page_size": {
+                                "type": "integer",
+                                "example": 20
+                            },
+                            "next": {
+                                "type": "string",
+                                "nullable": true,
+                                "example": "http://api.example.com/users/?page=2&page_size=20"
+                            },
+                            "previous": {
+                                "type": "string",
+                                "nullable": true,
+                                "example": null
+                            },
+                            "results": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/Notification"
                                 }
                             }
                         }

@@ -13,6 +13,7 @@ from django.db.transaction import TransactionManagementError
 from apps.notification.models import Notification
 from apps.notification.services import persist_notifications, push_notification_ws
 from core.error_reporting import capture_exception_safe, exception_type
+from core.request_context import capture_request_context, run_with_request_context
 
 
 if TYPE_CHECKING:
@@ -97,6 +98,10 @@ def send_notification_on_commit(
     if not connection.in_atomic_block:
         raise TransactionManagementError("send_notification_on_commit 必须在 @transaction.atomic 事务块内调用")
 
+    # 【BF-252/2.1】注册前捕获请求上下文快照: Django 可能把 on_commit 回调调度到非请求线程,
+    # 快照经 run_with_request_context 在执行点恢复, 保证失败日志仍带原 trace_id(OC-1)
+    snapshot = capture_request_context()
+
     def _notify_after_commit() -> None:
         try:
             notify_dept_managers(
@@ -117,4 +122,4 @@ def send_notification_on_commit(
                 exception_type(e),
             )
 
-    transaction.on_commit(_notify_after_commit, robust=True)
+    transaction.on_commit(lambda: run_with_request_context(snapshot, _notify_after_commit), robust=True)

@@ -279,19 +279,19 @@ class TestAuditOperator:
         assert log.operator_name == "操作员甲"
 
     def test_assign_audit_operator_from_request_context(self, dept):
-        from core.request_context import _thread_locals
+        from core.request_context import bind_request_context, reset_request_context
 
         user = _make_user("a2", role=EmployeeRole.REGULAR_USER, department=dept)
         role = _seed_role("asset_admin")
 
         request = RequestFactory().get("/api/v1/users/")
         request.user = user
-        _thread_locals.request = request
+        token = bind_request_context(request=request)
         try:
             with DjangoTestCase.captureOnCommitCallbacks(execute=True):
                 RoleService.assign_role(user.auth_id, role.id)
         finally:
-            _thread_locals.request = None
+            reset_request_context(token)
 
         log = self._latest_audit(user.auth_id, role.id)
         assert log is not None

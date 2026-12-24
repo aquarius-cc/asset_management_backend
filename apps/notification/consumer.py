@@ -20,6 +20,7 @@ from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
 
 from apps.authusermanagement.models import AuthUser
 from core.error_reporting import capture_exception_safe, exception_type
+from core.request_context import _sanitize_trace_id, bind_request_context, reset_request_context
 
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,9 @@ class NotificationConsumer(AsyncWebsocketConsumer):
     心跳格式: {"type": "ping"} / {"type": "pong"}
     """
 
+    # 【BF-252/2.1】WS 连接级 trace 上下文 reset token(类级声明过 mypy; connect 绑定/disconnect 复位)
+    _trace_token: Any = None
+
     async def connect(self) -> None:
         """建立连接(先认证, 通过后加入用户专属通知组)"""
         self.jobcode = self.scope["url_route"]["kwargs"]["jobcode"]
@@ -65,6 +69,13 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         self._pong_count = 0
         self._pending_mark_read: set[Any] = set()
         self._flush_task: asyncio.Task[Any] | None = None
+
+        # 【BF-252/2.1】trace 兜底绑定(认证之前, 覆盖 4401/4403 提前 return 路径):
+        # 优先采信 TraceContextASGIMiddleware 写入 scope state 的 trace_id;
+        # 直连实例化(绕过 config.asgi.application)时 _sanitize_trace_id(None) 生成独立 UUID。
+        # 仅读写 state 的 trace_id, 不触碰 sec-websocket-protocol(JWT, SC-1/OC-3)。
+        scope_state = self.scope.get("state") or {}
+        self._trace_token = bind_request_context(trace_id=_sanitize_trace_id(scope_state.get("trace_id")))
 
         user = await self._authenticate()
         if user is None:
@@ -151,6 +162,12 @@ class NotificationConsumer(AsyncWebsocketConsumer):
                     extra={"ws_jobcode": self.jobcode},
                 )
         await self.channel_layer.group_discard(self.group_name, self.channel_name)
+
+        # 【BF-252/2.1】严格配对复位 connect 的兜底绑定(channels 对已 close 连接仍调 disconnect;
+        # 无 token 的防御分支覆盖 connect 未执行到的异常形态)
+        if self._trace_token is not None:
+            reset_request_context(self._trace_token)
+            self._trace_token = None
 
     async def receive(self, text_data: str | None = None, bytes_data: bytes | None = None) -> None:
         """接收客户端消息(ping 节流限流, mark_read 合并批量写, R5-02)"""

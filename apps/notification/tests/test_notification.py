@@ -308,6 +308,67 @@ class TestSendNotificationOnCommit:
         assert all("notify boom" not in m for m in messages)
 
 
+@pytest.mark.django_db
+class TestSendNotificationOnCommitTraceSnapshot:
+    """BF-252/2.1: on_commit 回调携带注册时 trace 快照（跨线程/延迟回调日志仍带原 trace_id）"""
+
+    def test_delayed_callback_runs_with_original_trace_context(self):
+        """注册时绑定 trace → 复位注册上下文 → 回调在独立线程执行（Django 延迟调度形态）：
+        执行点仍见原 trace_id（快照跨线程恢复，OC-1）。
+
+        捕获须与回调执行同在 patch 上下文内（with 退出即恢复真身）；
+        线程内不跨线程 reset（ContextVar token 仅能在其设置的上下文内复位，
+        复位纪律由 test_request_context 的 finally 配对用例与 run_with 实现保证）。
+        """
+        import threading
+
+        from core.request_context import bind_request_context, get_current_trace_id, reset_request_context
+
+        mock_asset = MagicMock()
+        mock_asset.asset_code = "AST_TRACE_SNAP"
+        seen: dict = {}
+
+        def fake_notify(**kwargs):
+            seen["trace_id"] = get_current_trace_id()
+
+        token = bind_request_context(trace_id="req-oncommit-snap", ip_address="10.2.2.2")
+        try:
+            with patch("apps.notification.helpers.notify_dept_managers", side_effect=fake_notify):
+                with DjangoTestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+                    send_notification_on_commit(
+                        asset=mock_asset,
+                        notification_type="status_change",
+                        title="状态变更",
+                        message="m",
+                    )
+                assert len(callbacks) == 1
+        finally:
+            reset_request_context(token)
+        assert get_current_trace_id() is None  # 注册上下文已复位
+
+        # Django 可能把回调调度到非请求线程——独立线程执行实证快照恢复
+        done = threading.Event()
+
+        def thread_body():
+            with patch("apps.notification.helpers.notify_dept_managers", side_effect=fake_notify):
+                callbacks[0]()
+            done.set()
+
+        t = threading.Thread(target=thread_body)
+        t.start()
+        done.wait(timeout=5)
+        t.join()
+        assert seen.get("trace_id") == "req-oncommit-snap"  # 快照跨线程恢复（OC-1）
+
+    def test_capture_snapshot_is_immutable_three_values(self):
+        from core.request_context import bind_request_context, capture_request_context, reset_request_context
+
+        token = bind_request_context(trace_id="req-snap-3", ip_address="10.3.3.3", request="req-obj")
+        snapshot = capture_request_context()
+        reset_request_context(token)
+        assert (snapshot.trace_id, snapshot.ip_address, snapshot.request) == ("req-snap-3", "10.3.3.3", "req-obj")
+
+
 def test_send_notification_on_commit_raises_outside_atomic_block():
     """非事务块内调用应抛出 TransactionManagementError,阻止通知过早发送(不包裹事务,保证 in_atomic_block=False)"""
     mock_asset = MagicMock()

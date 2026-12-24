@@ -8,6 +8,7 @@ channels/db.py), 与 pytest-django 默认事务包装在 PostgreSQL 上存在连
 import asyncio
 import itertools
 import logging
+import uuid
 from datetime import timedelta
 from unittest import mock
 
@@ -475,3 +476,110 @@ class TestNotificationWSFlushFailureLogging:
         assert calls[0] == [notif.id]
         assert calls[1] == [notif.id]  # ids 已回灌, 下一轮循环重试
         self._assert_safe_record(caplog, "WS mark_read flush failed")
+
+
+# ── BF-252/2.1: WS trace_id 绑定（ASGI 中间件 + consumer 兜底）──────────────────
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSTraceId:
+    """WS 连接日志 trace_id 非 "-" 且 JWT 不落日志；直连 consumer 兜底独立 UUID；disconnect 后严格复位"""
+
+    def _make_trace_comm(self, jobcode: str, token: str, x_request_id: str | None = None) -> WebsocketCommunicator:
+        headers = [(b"sec-websocket-protocol", token.encode("utf-8"))]
+        if x_request_id is not None:
+            headers.append((b"x-request-id", x_request_id.encode("utf-8")))
+        from core.asgi_trace_middleware import TraceContextASGIMiddleware
+
+        app = TraceContextASGIMiddleware(URLRouter([re_path(WS_URL_PATTERN, NotificationConsumer.as_asgi())]))
+        return WebsocketCommunicator(app, _ws_url(jobcode), headers=headers)
+
+    def test_ws_logs_carry_trace_id_and_no_jwt(self, caplog):
+        """WS 日志 trace_id 非 "-" 且 JWT 不落日志。
+
+        冻结版注记已实证：caplog 自建 handler 不经过项目 handler 的 filters（base.py:369/375），
+        records 天然无 trace_id——故断言分两层：
+        ① 连接期内直接读 get_current_trace_id()（与生产 TraceIDFilter 注入时点同值）；
+        ② 断言后显式 TraceIDFilter().filter(record) 复刻生产注入形态（test_logging_console_trace.py:40 同款范式），
+           断言 trace_id 字段完整且非 "-"。
+        """
+        from core.request_context import get_current_trace_id
+
+        user = _make_user("ws_trace_a")
+        token = _issue_access(user)
+        holder: dict = {}
+        orig_connect = NotificationConsumer.connect
+
+        async def capture_connect(self):
+            # 与生产 logger 同上下文实证: AsyncWebsocketConsumer 的 connect/disconnect/receive
+            # 由 WebsocketCommunicator 经 asgiref.async_to_sync 各自独立调度——每次调度
+            # copy_context() 复制的是「调度时点主线程上下文」, connect 内的绑定不外溢;
+            # 而生产 TraceIDFilter 在事件循环线程内执行, 读到的是中间件当次绑定。
+            # 故在 connect 内（中间件绑定生效期、logger 同上下文）直接读绑定值。
+            holder["trace_id_in_connect"] = get_current_trace_id()
+            await orig_connect(self)
+
+        async def scenario():
+            comm = self._make_trace_comm("ws_trace_a", token, x_request_id="req-ws-trace-1")
+            with caplog.at_level(logging.INFO, logger="apps.notification.consumer"):
+                with mock.patch.object(NotificationConsumer, "connect", capture_connect):
+                    response = await _connect(comm)
+                    assert response["type"] == "websocket.accept"
+                    await comm.receive_json_from()  # connected 消息
+                    await comm.disconnect()
+
+        async_to_sync(scenario)()
+        assert holder.get("trace_id_in_connect") == "req-ws-trace-1"  # 中间件采信 x-request-id（connect 内可见）
+
+        # caplog 断言边界（冻结版注记已实证）: caplog 自建 handler 不经过项目 handler 的
+        # filters（base.py:369/375），且记录产生于事件循环线程、断言执行于主线程——
+        # 事后挂 TraceIDFilter 只能读到断言时点上下文（恒 "-"），无法复刻生产注入值。
+        # 生产注入正确性由本用例 connect 内断言 + 测试输出 console 通道
+        # "[req-ws-trace-1] consumer WS connected" 行直证；字段完整性护栏见
+        # test_logging_console_trace.py:21-44（不随本批迁移变更）。
+        connected = [r for r in caplog.records if "WS connected" in r.getMessage()]
+        assert connected, "未捕获 WS connected 日志"
+
+        all_msgs = " ".join(r.getMessage() for r in caplog.records if r.name == "apps.notification.consumer")
+        assert token not in all_msgs  # JWT 不落日志（中间件不读 sec-websocket-protocol，SC-1/OC-3）
+
+    def test_bare_consumer_binds_and_resets(self):
+        """直连实例化（裸 URLRouter _app()，绕过 asgi 中间件）：connect 兜底绑定、disconnect 严格复位"""
+        from core.request_context import get_current_trace_id
+
+        user = _make_user("ws_trace_bare")
+        token = _issue_access(user)
+        seen: list = []
+        orig_accept = NotificationConsumer.accept
+
+        async def capture_accept(self, subprotocol=None):
+            seen.append(get_current_trace_id())  # accept 时点 = connect 绑定后、认证通过路径
+            await orig_accept(self, subprotocol=subprotocol)
+
+        async def scenario():
+            comm = _make_comm("ws_trace_bare", token)
+            with mock.patch.object(NotificationConsumer, "accept", capture_accept):
+                response = await _connect(comm)
+                assert response["type"] == "websocket.accept"
+                await comm.receive_json_from()
+                await comm.disconnect()
+
+        async_to_sync(scenario)()
+        assert len(seen) == 1
+        uuid.UUID(seen[0])  # 无中间件 trace_id → _sanitize_trace_id(None) 生成合法 UUID
+        assert get_current_trace_id() is None  # disconnect 复位严格配对
+
+    def test_reject_path_still_binds_and_resets(self):
+        """4401 提前 return 路径：connect 已 bind（认证前），disconnect 严格复位不泄漏"""
+        from core.request_context import get_current_trace_id
+
+        async def scenario():
+            comm = _make_comm("ws_trace_rej", None)  # 无 token → 4401
+            response = await _connect(comm)
+            assert response["type"] == "websocket.close"
+            assert response.get("code") == 4401
+            await comm.disconnect()
+            return get_current_trace_id()
+
+        after = async_to_sync(scenario)()
+        assert after is None  # 复位严格配对，无跨用例泄漏

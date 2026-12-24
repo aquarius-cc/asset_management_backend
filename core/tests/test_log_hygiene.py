@@ -26,7 +26,6 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # 文件相对路径 → 允许的 message 级 str(exc) 出现次数（登记下批，修完清空）
 EXC_MSG_ALLOWLIST: dict[str, int] = {
-    "apps/assetmanagement/services/operation_log_service.py": 1,  # :96  f"...失败: {e}"
     "core/throttles.py": 1,  # :34  惰性 "%s" + exc
     # BF-208 守卫落盘时新发现 2 处（方案基线外），同批登记下批修
     "docker/feishu-webhook/app.py": 1,  # :188 惰性 "%s" + err
@@ -401,4 +400,31 @@ class TestAuditContextExitNoLeak:
         msg = record.getMessage()
         assert "exception_type=RuntimeError" in msg
         for leak in ("s3cr3t", "u:p", "redis:6379", "db:5432", secret_fixture):
+            assert leak not in msg
+
+
+class TestOperationLogFailureBehavior:
+    """_insert_operation_log 失败路径(BF-252/2.2): strict 重抛只记 exception_type, 原文与 exc_info 不落盘"""
+
+    @pytest.mark.django_db
+    def test_insert_failure_logs_only_exception_type_and_reraises(self, caplog: pytest.LogCaptureFixture) -> None:
+        from apps.assetmanagement.services.operation_log_service import OperationLogService
+
+        secret_fixture = "s3cr3t@db:5432 业务值"
+        with (
+            mock.patch(
+                "apps.assetmanagement.services.operation_log_service.AssetOperationLog.objects.create",
+                side_effect=RuntimeError(secret_fixture),
+            ),
+            caplog.at_level(logging.ERROR),
+        ):
+            with pytest.raises(RuntimeError, match="s3cr3t"):
+                OperationLogService.log_operation(asset_code="BF252-001", operation_type="create", description="d")
+        records = _error_records(caplog, "记录操作日志失败")
+        assert len(records) == 1
+        record = records[0]
+        assert record.exc_info is None
+        msg = record.getMessage()
+        assert "exception_type=RuntimeError" in msg
+        for leak in ("s3cr3t", "db:5432", "业务值", secret_fixture):
             assert leak not in msg

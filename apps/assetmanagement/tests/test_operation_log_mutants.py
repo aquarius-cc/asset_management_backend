@@ -427,13 +427,17 @@ class TestInsertOperationLogMutants:
             assert "OP-LOG" in msg
 
     def test_logger_error_message_reraises(self):
-        """杀 logger.error(f"...{e}") → logger.error(None)：patch create 抛错，断言 error 消息含异常文本。"""
+        """BF-252/2.2 翻转：error 消息只含 exception_type 不含异常原文；exc_info 关键字实参缺失；原异常仍重抛。"""
         with patch.object(AssetOperationLog.objects, "create", side_effect=RuntimeError("boom")):
             with patch(SERVICE_LOGGER) as mock_logger:
                 with pytest.raises(RuntimeError, match="boom"):
                     OperationLogService.log_operation(asset_code="ERR-001", operation_type="create", description="d")
                 mock_logger.error.assert_called_once()
-                assert "boom" in mock_logger.error.call_args[0][0]
+                call = mock_logger.error.call_args
+                rendered = call[0][0] % call[0][1:]
+                assert "exception_type=RuntimeError" in rendered
+                assert "boom" not in rendered
+                assert call.kwargs.get("exc_info") is None
 
 
 # ────────────────────────── _to_json_safe ──────────────────────────

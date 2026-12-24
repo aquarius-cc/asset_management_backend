@@ -25,6 +25,7 @@ from django.db import transaction
 from apps.assetmanagement.models import Asset, AssetOperationLog
 from apps.assetmanagement.selectors.operation_log_selector import OperationLogSelector
 from core.audit_sanitizer import mask_sensitive_snapshot
+from core.error_reporting import exception_type
 
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,9 @@ def _insert_operation_log(
         return log
 
     except Exception as e:
-        logger.error(f"【OperationLogService】记录操作日志失败: {e}")
+        # 【BF-252/2.2·OC-3】strict 重抛路径只记 exception_type: 异常原文(可能含连接串/业务值)不落盘,
+        # 堆栈与 Sentry 捕获由 core/exception_handler.py 全局出口统一处理, 此处不 capture 防双报
+        logger.error("【OperationLogService】记录操作日志失败(exception_type=%s)", exception_type(e))
         raise
 
 

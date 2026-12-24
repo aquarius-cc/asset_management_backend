@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, AssetOperationLog, DamagedAsset, RepairAsset
-from apps.assetmanagement.selectors import AssetSelector
+from apps.assetmanagement.selectors import AssetSelector, DamagedAssetSelector
 from apps.assetmanagement.services.operation_log_service import OperationLogService
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from apps.notification.models import Notification
@@ -110,6 +110,43 @@ class RepairAssetService:
             raise AppValidationError(
                 detail=f"状态转换不合法: {asset.asset_current_status} → {target_state.value}",
                 error_code="INVALID_STATE_TRANSITION",
+            )
+
+    @staticmethod
+    def _ensure_no_active_damaged(asset: Asset) -> None:
+        """【BF-252/2.3】建待报废单前查重: 与 create_damaged_asset 同构的预检(DR-3 同口径)。
+
+        资产行锁内仍可能命中存量脏数据(绕过 Service 直建)或旁路并发, 预检拦截为
+        业务错误 DUPLICATE_DAMAGED_RECORD, 而非建单时裸 IntegrityError/500。
+        查重入口用 exists_by_asset_code(与 damaged_asset_service 同款通用入口;
+        has_active_record 为删除守卫 DR-1 唯一入口, 不得复用)。
+        """
+        if DamagedAssetSelector.exists_by_asset_code(asset.asset_code):
+            raise AppValidationError(
+                detail=f"资产 {asset.asset_code} 已存在待报废记录", error_code="DUPLICATE_DAMAGED_RECORD"
+            )
+
+    @staticmethod
+    def _create_damaged_record_on_failure(asset: Asset) -> None:
+        """【BF-252/2.3】维修失败建待报废单(M-03: original_status 记送修前状态 broken)。
+
+        内层 transaction.atomic() 保存点: 映射抛错后外层 fail_repair 事务可干净回滚,
+        不产生半状态; 预检与插入之间的并发窗口由唯一约束 uq_damaged_asset_active_asset
+        兜底, IntegrityError 映射为业务错误(与 damaged_asset_service 完全同构)。
+        """
+        try:
+            with transaction.atomic():
+                DamagedAsset.objects.create(
+                    asset_recordcode=asset,
+                    damaged_asset_number=1,
+                    original_status=Asset.AssetStatus.BROKEN,
+                )
+        except IntegrityError as exc:
+            re_raise_or_map_integrity_error(
+                exc,
+                "asset_recordcode",
+                "DUPLICATE_DAMAGED_RECORD",
+                f"资产 {asset.asset_code} 已存在待报废记录",
             )
 
     @staticmethod
@@ -294,6 +331,8 @@ class RepairAssetService:
 
         # 维修失败前置: 拦下非 repairing 资产,详见 _ensure_repairing
         RepairAssetService._ensure_repairing(asset, Asset.AssetStatus.DAMAGED)
+        # 【BF-252/2.3】建单前查重(fail-fast, 无审计/通知副作用): 存量脏数据/旁路并发拦截
+        RepairAssetService._ensure_no_active_damaged(asset)
 
         from_state = asset.asset_current_status
         AssetFSM.repair_failed(asset)
@@ -312,13 +351,8 @@ class RepairAssetService:
         repair_record.repair_status = RepairAsset.RepairStatus.FAILED
         repair_record.save(update_fields=["repair_status", "updated_at"])
 
-        # M-03: original_status 记送修前状态 broken(报废单的回退恢复点), 而非字面前态 repairing——
-        # 报废单被拒/取消须回可重新送修的 broken; 回 repairing 会因维修记录已 FAILED 而滞留
-        DamagedAsset.objects.create(
-            asset_recordcode=asset,
-            damaged_asset_number=1,
-            original_status=Asset.AssetStatus.BROKEN,
-        )
+        # M-03 建单口径与并发兜底收口至 helper(查重预检见 _ensure_no_active_damaged 调用点)
+        RepairAssetService._create_damaged_record_on_failure(asset)
 
         OperationLogService.log_operation(
             asset_code=asset.asset_code,

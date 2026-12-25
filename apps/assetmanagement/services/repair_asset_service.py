@@ -48,15 +48,16 @@ class RepairAssetService:
     def _lock_asset_for_repair(
         asset_code: str,
         operator_jobcode: str,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> tuple[Asset, Employee | None]:
         """锁定资产 + 行级隔离校验 + 幂等校验 + 获取操作人"""
         # AC-65: 捕获锁超时,返回 409 Conflict (DR-1 收敛至 core.locks.lock_row_or_409)
         asset = lock_row_or_409(Asset.objects.select_for_update(), asset_code=asset_code)
 
-        # BEQ-02 行级隔离: 送修前校验目标资产在用户可见范围内(锁内校验, 与 mixin 同口径)
-        if user is not None:
-            AssetSelector.ensure_asset_visible(asset, user)
+        # BEQ-02 行级隔离: 送修前校验目标资产在用户可见范围内(锁内校验, DR-1 失败关闭,
+        # user 必填;None 经 ensure_asset_visible → ASSET_NOT_VISIBLE,不再静默跳过)
+        AssetSelector.ensure_asset_visible(asset, user)
 
         # L1-3 防重复校验:检查是否已有 in_progress 维修记录
         if RepairAsset.objects.filter(
@@ -207,7 +208,8 @@ class RepairAssetService:
         repair_description: str = "",
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> RepairAsset:
         """
         创建维修记录(送修资产: broken → repairing)

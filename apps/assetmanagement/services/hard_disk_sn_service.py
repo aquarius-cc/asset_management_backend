@@ -30,13 +30,18 @@ class HardDiskSNService:
         data: dict[str, Any],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> HardDiskSN:
         """
         创建单条硬盘记录
         - 校验序列号唯一性
         - 校验关联资产存在
-        - user 提供时校验目标资产行级可见性(B12/M-RC-04, 与 batch_save 同一实现)
+        - user 必填,校验目标资产行级可见性(B12/M-RC-04, 与 batch_save 同一实现;
+          【B-47 后续·提交 3】原 `if user is not None and asset_recordcode` 双条件守卫
+          收口为两段式:① 输入校验——asset_recordcode 缺失显式抛 MISSING_ASSET_RECORDCODE
+          (FK 列 NOT NULL,防落 DB 完整性异常被按错误字段映射);② 用户守卫删除,无条件
+          _resolve_asset 行级隔离(user=None 经提交 1 机制层失败关闭)
         """
         sn_code = data.get("harddisk_sn_code", "").strip()
         if not sn_code:
@@ -44,8 +49,11 @@ class HardDiskSNService:
 
         # [批次4/G5] FK 反序列化产物可能是 Asset 对象, 归一化为 recordcode 字符串后再校验可见性（_normalize_asset_ref 单源）
         asset_recordcode = HardDiskSNService._normalize_asset_ref(data.get("asset_recordcode"))
-        if user is not None and asset_recordcode:
-            HardDiskSNService._resolve_asset(asset_recordcode, user=user)
+        # 两段式①: 输入校验——asset_recordcode 缺失(FK 列 NOT NULL)显式业务错误,防落 DB 完整性异常
+        if not asset_recordcode:
+            raise AppValidationError(detail="关联资产不能为空", error_code="MISSING_ASSET_RECORDCODE")
+        # 两段式②: 用户守卫删除,无条件行级隔离(失败关闭)
+        HardDiskSNService._resolve_asset(asset_recordcode, user=user)
 
         if HardDiskSNSelector.exists_by_sn_code(sn_code):
             raise AppValidationError(

@@ -23,34 +23,52 @@ def disk_data(asset):
 
 @pytest.mark.django_db
 class TestHardDiskSNCreate:
-    def test_create_success(self, disk_data):
-        result = HardDiskSNService.create(disk_data)
+    def test_create_success(self, disk_data, admin_auth_user):
+        result = HardDiskSNService.create(disk_data, user=admin_auth_user)
         assert result.harddisk_sn_code == "SN001"
         assert result.asset_recordcode is not None
 
-    def test_create_empty_sn_raises(self, disk_data):
+    def test_create_empty_sn_raises(self, disk_data, admin_auth_user):
         disk_data["harddisk_sn_code"] = ""
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.create(disk_data)
+            HardDiskSNService.create(disk_data, user=admin_auth_user)
         assert exc_info.value.error_code == "MISSING_SN_CODE"
 
-    def test_create_whitespace_sn_raises(self, disk_data):
+    def test_create_whitespace_sn_raises(self, disk_data, admin_auth_user):
         disk_data["harddisk_sn_code"] = "   "
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.create(disk_data)
+            HardDiskSNService.create(disk_data, user=admin_auth_user)
         assert exc_info.value.error_code == "MISSING_SN_CODE"
 
-    def test_create_duplicate_sn_raises(self, disk_data):
-        HardDiskSNService.create(disk_data)
+    def test_create_duplicate_sn_raises(self, disk_data, admin_auth_user):
+        HardDiskSNService.create(disk_data, user=admin_auth_user)
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.create(disk_data.copy())
+            HardDiskSNService.create(disk_data.copy(), user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"
+
+    def test_create_missing_asset_recordcode_raises(self, admin_auth_user):
+        """【B-47 后续·提交 3】asset_recordcode 缺失(FK 列 NOT NULL)显式 MISSING_ASSET_RECORDCODE,
+        不再落 DB 完整性异常被按 harddisk_sn_code 错误字段映射"""
+        data = {"harddisk_sn_code": "SN-NO-ASSET", "harddisk_type": "SSD"}  # 无 asset_recordcode
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService.create(data, user=admin_auth_user)
+        assert exc_info.value.error_code == "MISSING_ASSET_RECORDCODE"
+        assert exc_info.value.detail == "关联资产不能为空"
+        assert HardDiskSN.objects.filter(harddisk_sn_code="SN-NO-ASSET").exists() is False
+
+    def test_create_asset_recordcode_none_raises(self, admin_auth_user):
+        """asset_recordcode 显式 None 同触发 MISSING_ASSET_RECORDCODE(_normalize_asset_ref 归一为 None)"""
+        data = {"harddisk_sn_code": "SN-NULL-ASSET", "harddisk_type": "SSD", "asset_recordcode": None}
+        with pytest.raises(AppValidationError) as exc_info:
+            HardDiskSNService.create(data, user=admin_auth_user)
+        assert exc_info.value.error_code == "MISSING_ASSET_RECORDCODE"
+        assert HardDiskSN.objects.filter(harddisk_sn_code="SN-NULL-ASSET").exists() is False
 
 
 @pytest.mark.django_db
 class TestHardDiskSNUpdate:
     def test_update_success(self, disk_data, admin_auth_user):
-        hd = HardDiskSNService.create(disk_data)
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         result = HardDiskSNService.update(
             hd.recordcode,
             {"harddisk_type": "NVMe"},
@@ -64,21 +82,21 @@ class TestHardDiskSNUpdate:
         assert exc_info.value.error_code == "HARD_DISK_NOT_FOUND"
 
     def test_update_sn_duplicate_raises(self, disk_data, admin_auth_user):
-        _ = HardDiskSNService.create(disk_data)
+        _ = HardDiskSNService.create(disk_data, user=admin_auth_user)
         disk_data2 = disk_data.copy()
         disk_data2["harddisk_sn_code"] = "SN002"
-        hd2 = HardDiskSNService.create(disk_data2)
+        hd2 = HardDiskSNService.create(disk_data2, user=admin_auth_user)
         with pytest.raises(AppValidationError) as exc_info:
             HardDiskSNService.update(hd2.recordcode, {"harddisk_sn_code": "SN001"}, user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"
 
     def test_update_same_sn_no_error(self, disk_data, admin_auth_user):
-        hd = HardDiskSNService.create(disk_data)
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "SN001"}, user=admin_auth_user)
         assert result.harddisk_sn_code == "SN001"
 
     def test_update_sn_strips_whitespace(self, disk_data, admin_auth_user):
-        hd = HardDiskSNService.create(disk_data)
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         result = HardDiskSNService.update(hd.recordcode, {"harddisk_sn_code": "  SN_TRIM  "}, user=admin_auth_user)
         assert result.harddisk_sn_code == "SN_TRIM"
 
@@ -95,7 +113,8 @@ class TestHardDiskSNUpdateRebind:
     def test_update_cross_asset_raises_asset_mismatch(self, asset, storage, asset_type, admin_auth_user):
         """跨资产改挂被拒 ASSET_MISMATCH（对齐 batch_save :203-204 口径）"""
         hd = HardDiskSNService.create(
-            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-1", "harddisk_type": "SSD"}
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-1", "harddisk_type": "SSD"},
+            user=admin_auth_user,
         )
         other = Asset.objects.create(
             asset_code="SN-RB-OTHER",
@@ -116,26 +135,27 @@ class TestHardDiskSNUpdateRebind:
 
     def test_update_clear_asset_raises_asset_mismatch(self, disk_data, admin_auth_user):
         """清空资产引用被拒 ASSET_MISMATCH（禁止硬盘脱离资产）"""
-        hd = HardDiskSNService.create(disk_data)
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         with pytest.raises(AppValidationError) as exc_info:
             HardDiskSNService.update(hd.recordcode, {"asset_recordcode": None}, user=admin_auth_user)
         assert exc_info.value.error_code == "ASSET_MISMATCH"
 
     def test_update_same_asset_allowed_without_visibility_check(self, disk_data, admin_auth_user):
         """同资产改其他字段（不提供 asset_recordcode）→ 放行、零可见性校验（B2 第 1/4 步）"""
-        hd = HardDiskSNService.create(disk_data)
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         result = HardDiskSNService.update(hd.recordcode, {"harddisk_type": "NVMe"}, user=admin_auth_user)
         assert result.harddisk_type == "NVMe"
         assert result.asset_recordcode_id == hd.asset_recordcode_id
 
-    def test_update_invisible_target_raises_asset_not_found(self, asset, storage, asset_type):
+    def test_update_invisible_target_raises_asset_not_found(self, asset, storage, asset_type, admin_auth_user):
         """跨资产改挂到不可见目标 → ASSET_NOT_FOUND（_resolve_asset(new) 先行，B12 行级隔离）"""
         # 构造他部门 AuthUser（对 asset 所在部门资产不可见；get_asset_by_recordcode 按 user 部门判可见性）
         invisible_user = AuthUser.objects.create_user(
             auth_username="rb-inv-user", password=TEST_PASSWORD, auth_phone="13899990002"
         )
         hd = HardDiskSNService.create(
-            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-INV", "harddisk_type": "SSD"}
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-RB-INV", "harddisk_type": "SSD"},
+            user=admin_auth_user,
         )
         other = Asset.objects.create(
             asset_code="SN-RB-INV-OTHER",
@@ -168,7 +188,8 @@ class TestHardDiskSNUpdateRebind:
         """[批次4/G5] 口径回归锁：PATCH 与 batch_save 各自触发跨资产，
         error_code 均为 ASSET_MISMATCH（重构前后皆绿，锁 DR-1 单源语义）"""
         hd = HardDiskSNService.create(
-            {"asset_recordcode": asset, "harddisk_sn_code": "SN-Guard", "harddisk_type": "SSD"}
+            {"asset_recordcode": asset, "harddisk_sn_code": "SN-Guard", "harddisk_type": "SSD"},
+            user=admin_auth_user,
         )
         other = Asset.objects.create(
             asset_code="SN-Guard-OTHER",
@@ -199,8 +220,8 @@ class TestHardDiskSNUpdateRebind:
 
 @pytest.mark.django_db
 class TestHardDiskSNDelete:
-    def test_delete_success(self, disk_data):
-        hd = HardDiskSNService.create(disk_data)
+    def test_delete_success(self, disk_data, admin_auth_user):
+        hd = HardDiskSNService.create(disk_data, user=admin_auth_user)
         HardDiskSNService.delete(hd.recordcode)
         assert not HardDiskSN.objects.filter(recordcode=hd.recordcode, is_deleted=False).exists()
 
@@ -264,7 +285,8 @@ class TestHardDiskSNBatchSave:
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_UPD",
                 "harddisk_type": "SSD",
-            }
+            },
+            user=admin_auth_user,
         )
         result = HardDiskSNService.batch_save(
             asset.recordcode,
@@ -283,7 +305,8 @@ class TestHardDiskSNBatchSave:
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_UPD2",
                 "harddisk_type": "SSD",
-            }
+            },
+            user=admin_auth_user,
         )
         result = HardDiskSNService.batch_save(
             asset.recordcode, [{"recordcode": hd.recordcode, "harddisk_type": "NVMe"}], user=admin_auth_user
@@ -301,7 +324,8 @@ class TestHardDiskSNBatchSave:
                 "harddisk_sn_code": "BSN_CAP",
                 "harddisk_type": "SSD",
                 "harddisk_capacity": "1TB",
-            }
+            },
+            user=admin_auth_user,
         )
         result = HardDiskSNService.batch_save(
             asset.recordcode, [{"recordcode": hd.recordcode, "harddisk_status": "repair"}], user=admin_auth_user
@@ -317,7 +341,8 @@ class TestHardDiskSNBatchSave:
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_CAP2",
                 "harddisk_capacity": "500GB",
-            }
+            },
+            user=admin_auth_user,
         )
         result = HardDiskSNService.batch_save(
             asset.recordcode, [{"recordcode": hd.recordcode, "harddisk_capacity": "2TB"}], user=admin_auth_user
@@ -333,14 +358,16 @@ class TestHardDiskSNBatchSave:
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_X",
                 "harddisk_type": "SSD",
-            }
+            },
+            user=admin_auth_user,
         )
         hd = HardDiskSNService.create(
             {
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_X2",
                 "harddisk_type": "SSD",
-            }
+            },
+            user=admin_auth_user,
         )
         with pytest.raises(AppValidationError) as exc_info:
             HardDiskSNService.batch_save(
@@ -359,7 +386,8 @@ class TestHardDiskSNBatchSave:
                 "asset_recordcode": asset,
                 "harddisk_sn_code": "BSN_RE",
                 "harddisk_type": "SSD",
-            }
+            },
+            user=admin_auth_user,
         )
         other = Asset.objects.create(
             asset_code="A002",

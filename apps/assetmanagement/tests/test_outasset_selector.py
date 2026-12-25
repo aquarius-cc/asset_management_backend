@@ -30,7 +30,7 @@ class TestOutAssetSelector:
         queryset = OutAssetSelector.get_queryset_for_user(auth_user)
         assert queryset.count() == 1
 
-    def test_get_recyclable_outassets(self, asset, user):
+    def test_get_recyclable_outassets(self, asset, user, full_scope_user):
         """获取可回收的出库记录"""
         # 设置资产状态为 in_use(出库后的状态)
         asset.asset_current_status = "in_use"
@@ -41,11 +41,11 @@ class TestOutAssetSelector:
             asset_recordcode=asset,
             outasset_date="2024-01-01",
         )
-        queryset = OutAssetSelector.get_recyclable_outassets()
+        queryset = OutAssetSelector.get_recyclable_outassets(user=full_scope_user)
         # 资产状态是 in_use,应该返回
         assert queryset.count() == 1
 
-    def test_get_recyclable_outassets_rbac_isolation(self, asset, user):
+    def test_get_recyclable_outassets_rbac_isolation(self, asset, user, full_scope_user):
         """C-2 验证: get_recyclable_outassets 传入 user 后启用 RBAC 行级隔离"""
         from apps.assetmanagement.models import Asset, OutAsset
         from apps.assetmanagement.selectors.out_asset_selector import OutAssetSelector
@@ -93,8 +93,9 @@ class TestOutAssetSelector:
         )
         OutAsset.objects.create(asset_recordcode=asset_b, outasset_date="2024-01-02")
 
-        # 不传 user → 无隔离，返回全部
-        all_qs = OutAssetSelector.get_recyclable_outassets()
+        # 【B-47 后续·提交 3 旧语义改写】原「不传 user → 无隔离返回全部」已收口为失败关闭:
+        # user 必填,全量角色(superuser)传 full_scope_user → 返回全部
+        all_qs = OutAssetSelector.get_recyclable_outassets(user=full_scope_user)
         assert all_qs.count() == 2
 
         # 传入 auth_user_a（D001） → 仅返回 D001 的资产
@@ -106,6 +107,15 @@ class TestOutAssetSelector:
         qs_b = OutAssetSelector.get_recyclable_outassets(user=auth_user_b)
         assert qs_b.count() == 1
         assert qs_b.first().asset_recordcode == asset_b
+
+    def test_get_recyclable_outassets_none_user_fail_closed(self, asset, user, db):
+        """【B-47 后续·提交 3 新增红测】显式 None → 失败关闭空集(不再「无隔离返回全部」)"""
+        asset.asset_current_status = "in_use"
+        asset.asset_manager_recordcode = user
+        asset.save(update_fields=["asset_current_status", "asset_manager_recordcode"])
+        OutAsset.objects.create(asset_recordcode=asset, outasset_date="2024-01-01")
+        qs = OutAssetSelector.get_recyclable_outassets(user=None)
+        assert qs.count() == 0
 
     def test_get_outasset_by_record_code(self, asset, user):
         """按 recordcode 获取出库记录"""
@@ -122,7 +132,7 @@ class TestOutAssetSelector:
         result = OutAssetSelector.get_outasset_by_record_code("notexist")
         assert result is None
 
-    def test_get_outassets_by_applicant(self, asset, user):
+    def test_get_outassets_by_applicant(self, asset, user, full_scope_user):
         """按申请人获取出库记录"""
         # 设置资产的申请人
         asset.asset_applicant_recordcode = user
@@ -131,16 +141,16 @@ class TestOutAssetSelector:
             asset_recordcode=asset,
             outasset_date="2024-01-01",
         )
-        queryset = OutAssetSelector.get_outassets_by_applicant(user.employee_jobcode)
+        queryset = OutAssetSelector.get_outassets_by_applicant(user.employee_jobcode, user=full_scope_user)
         assert queryset.count() == 1
 
-    def test_get_outassets_by_asset(self, asset, user):
+    def test_get_outassets_by_asset(self, asset, user, full_scope_user):
         """按资产编码获取出库记录"""
         _ = OutAsset.objects.create(
             asset_recordcode=asset,
             outasset_date="2024-01-01",
         )
-        queryset = OutAssetSelector.get_outassets_by_asset("A001")
+        queryset = OutAssetSelector.get_outassets_by_asset("A001", user=full_scope_user)
         assert queryset.count() == 1
 
     def test_get_outassets_by_status(self, asset, user):

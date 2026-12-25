@@ -84,6 +84,7 @@ class TestRecycleAssetClearFields(TestCase):
             recycle_data=recycle_data,
             operator_jobcode=self.user.employee_jobcode,
             operator_name=self.user.employee_name,
+            user=self.auth_user,
         )
 
         # 验证回收记录创建成功

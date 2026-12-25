@@ -27,19 +27,20 @@ from core.exceptions import AppValidationError, ResourceConflictError
 class TestMarkAssetBroken:
     """mark_asset_broken 测试"""
 
-    def test_mark_broken_from_in_store(self, asset, user):
+    def test_mark_broken_from_in_store(self, asset, user, full_scope_user):
         result = AssetService.mark_asset_broken(
             asset_code="A001",
             broken_reason="硬件故障",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         # mark_asset_broken 返回创建的 BrokenAsset 记录(BEQ-02 顺带修复: batch 响应按记录序列化)
         assert result.broken_reason == "硬件故障"
         assert result.asset_recordcode == asset
         assert BrokenAsset.objects.filter(asset_recordcode=asset).exists()
 
-    def test_mark_broken_already_broken(self, asset, user):
+    def test_mark_broken_already_broken(self, asset, user, full_scope_user):
         """已损坏的资产再次标记应幂等返回既有损坏记录"""
         asset.asset_current_status = "broken"
         asset.save()
@@ -48,10 +49,11 @@ class TestMarkAssetBroken:
             broken_reason="再次损坏",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result.asset_recordcode.asset_current_status == "broken"
 
-    def test_mark_broken_invalid_transition(self, asset, user):
+    def test_mark_broken_invalid_transition(self, asset, user, full_scope_user):
         """scrapped 状态不能标记为 broken(Service 层转 AppValidationError)"""
         asset.asset_current_status = "scrapped"
         asset.save()
@@ -61,10 +63,11 @@ class TestMarkAssetBroken:
                 broken_reason="x",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "INVALID_STATE_TRANSITION"
 
-    def test_mark_broken_asset_not_found(self, user):
+    def test_mark_broken_asset_not_found(self, user, full_scope_user):
         """不存在的资产编码应抛 ASSET_NOT_FOUND(A6 修复)"""
         with pytest.raises(AppValidationError) as exc_info:
             AssetService.mark_asset_broken(
@@ -72,6 +75,7 @@ class TestMarkAssetBroken:
                 broken_reason="x",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "ASSET_NOT_FOUND"
 
@@ -80,19 +84,20 @@ class TestMarkAssetBroken:
 class TestMarkAssetLost:
     """mark_asset_lost 测试"""
 
-    def test_mark_lost_from_in_store(self, asset, user):
+    def test_mark_lost_from_in_store(self, asset, user, full_scope_user):
         result = AssetService.mark_asset_lost(
             asset_code="A001",
             lost_reason="遗失",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         # mark_asset_lost 返回创建的 LostAsset 记录(BEQ-02 顺带修复: batch 响应按记录序列化)
         assert result.lost_reason == "遗失"
         assert result.asset_recordcode == asset
         assert LostAsset.objects.filter(asset_recordcode=asset).exists()
 
-    def test_mark_lost_already_lost(self, asset, user):
+    def test_mark_lost_already_lost(self, asset, user, full_scope_user):
         """已遗失的资产再次标记应幂等返回既有遗失记录"""
         asset.asset_current_status = "lost"
         asset.save()
@@ -101,10 +106,11 @@ class TestMarkAssetLost:
             lost_reason="再次遗失",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result.asset_recordcode.asset_current_status == "lost"
 
-    def test_mark_lost_invalid_transition(self, asset, user):
+    def test_mark_lost_invalid_transition(self, asset, user, full_scope_user):
         """scrapped 状态不能标记为 lost(Service 层转 AppValidationError)"""
         asset.asset_current_status = "scrapped"
         asset.save()
@@ -114,10 +120,11 @@ class TestMarkAssetLost:
                 lost_reason="x",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "INVALID_STATE_TRANSITION"
 
-    def test_mark_lost_asset_not_found(self, user):
+    def test_mark_lost_asset_not_found(self, user, full_scope_user):
         """不存在的资产编码应抛 ASSET_NOT_FOUND(A6 修复)"""
         with pytest.raises(AppValidationError) as exc_info:
             AssetService.mark_asset_lost(
@@ -125,6 +132,7 @@ class TestMarkAssetLost:
                 lost_reason="x",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "ASSET_NOT_FOUND"
 
@@ -142,19 +150,20 @@ class TestFindAndReturnAsset:
             lost_reason="遗失",
         )
 
-    def test_find_and_return_success(self, asset, user):
+    def test_find_and_return_success(self, asset, user, full_scope_user):
         self._make_lost_asset(asset, user)
         result = AssetService.find_and_return_asset(
             asset_code="A001",
             found_location="仓库A",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         # 【C-1 修复】返回类型 Asset→FoundAsset 记录, 资产状态经关联资产断言
         result.asset_recordcode.refresh_from_db()
         assert result.asset_recordcode.asset_current_status == "recycled_pending"
 
-    def test_find_and_return_no_lost_record(self, asset, user):
+    def test_find_and_return_no_lost_record(self, asset, user, full_scope_user):
         """没有 LostAsset 记录时应返回业务错误 400(NO_LOST_RECORD),而非 500"""
         asset.asset_current_status = "lost"
         asset.save()
@@ -163,20 +172,22 @@ class TestFindAndReturnAsset:
                 asset_code="A001",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "NO_LOST_RECORD"
 
-    def test_find_and_return_asset_not_found(self, user):
+    def test_find_and_return_asset_not_found(self, user, full_scope_user):
         """资产不存在时应返回业务错误 400(ASSET_NOT_FOUND),而非 500"""
         with pytest.raises(AppValidationError) as exc_info:
             AssetService.find_and_return_asset(
                 asset_code="NON_EXISTENT",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "ASSET_NOT_FOUND"
 
-    def test_find_and_return_repeat_calls(self, asset, user):
+    def test_find_and_return_repeat_calls(self, asset, user, full_scope_user):
         """重复找回(资产已非 lost)应返回业务错误 400,而非 500 InvalidTransitionError"""
         self._make_lost_asset(asset, user)
         AssetService.find_and_return_asset(
@@ -184,12 +195,14 @@ class TestFindAndReturnAsset:
             found_location="仓库A",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         with pytest.raises(AppValidationError) as exc_info:
             AssetService.find_and_return_asset(
                 asset_code="A001",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "INVALID_STATE_TRANSITION"
 
@@ -204,7 +217,7 @@ class TestRepairAsset:
         asset.save()
         return asset
 
-    def test_repair_asset_success(self, asset, user):
+    def test_repair_asset_success(self, asset, user, full_scope_user):
         self._make_broken_asset(asset, user)
         result = RepairAssetService.create_repair_asset(
             asset_code="A001",
@@ -212,12 +225,13 @@ class TestRepairAsset:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert isinstance(result, RepairAsset)
         asset.refresh_from_db()
         assert asset.asset_current_status == "repairing"
 
-    def test_repair_asset_invalid_transition(self, asset, user):
+    def test_repair_asset_invalid_transition(self, asset, user, full_scope_user):
         """in_store 状态不能送修"""
         with pytest.raises(AppValidationError):
             RepairAssetService.create_repair_asset(
@@ -226,9 +240,10 @@ class TestRepairAsset:
                 repair_date="2024-06-01",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
 
-    def test_repair_asset_duplicate_in_progress_rejected(self, asset, user):
+    def test_repair_asset_duplicate_in_progress_rejected(self, asset, user, full_scope_user):
         """已存在 in_progress 维修记录时不可重复送修"""
         self._make_broken_asset(asset, user)
         RepairAsset.objects.create(
@@ -245,10 +260,11 @@ class TestRepairAsset:
                 repair_date="2024-06-01",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc.value.error_code == "DUPLICATE_REPAIR_IN_PROGRESS"
 
-    def test_repair_asset_lock_timeout_rejected(self, asset, user):
+    def test_repair_asset_lock_timeout_rejected(self, asset, user, full_scope_user):
         """select_for_update 锁超时返回 409 ASSET_LOCKED"""
         with mock.patch.object(
             type(Asset.objects.select_for_update()),
@@ -262,6 +278,7 @@ class TestRepairAsset:
                     repair_date="2024-06-01",
                     operator_jobcode=user.employee_jobcode,
                     operator_name=user.employee_name,
+                    user=full_scope_user,
                 )
         assert exc.value.error_code == "ASSET_LOCKED"
 
@@ -394,7 +411,7 @@ class TestRepairFailed:
 class TestBatchCreateBrokenAssets:
     """batch_create_broken_assets 批量损坏登记测试（R3-04 载荷键统一为 asset_code）"""
 
-    def test_batch_create_broken_success(self, asset, user):
+    def test_batch_create_broken_success(self, asset, user, full_scope_user):
         items = [
             {
                 "row_number": 1,
@@ -407,6 +424,7 @@ class TestBatchCreateBrokenAssets:
             items=items,
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result["total"] == 1
         assert result["success_count"] == 1
@@ -415,7 +433,7 @@ class TestBatchCreateBrokenAssets:
         assert asset.asset_current_status == "broken"
         assert BrokenAsset.objects.filter(asset_recordcode=asset).exists()
 
-    def test_batch_create_broken_mixed_results(self, asset, user):
+    def test_batch_create_broken_mixed_results(self, asset, user, full_scope_user):
         """多条条目时逐条执行且状态独立"""
         items = [
             {"row_number": 1, "asset_code": "A001", "broken_reason": "碰撞损坏"},
@@ -425,6 +443,7 @@ class TestBatchCreateBrokenAssets:
             items=items,
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result["total"] == 2
         assert result["success_count"] == 2

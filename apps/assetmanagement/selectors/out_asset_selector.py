@@ -168,7 +168,7 @@ class OutAssetSelector:
         return queryset
 
     @staticmethod
-    def get_recyclable_outassets(filters: dict[str, Any] | None = None, user: Any = None) -> QuerySet[OutAsset]:
+    def get_recyclable_outassets(filters: dict[str, Any] | None = None, *, user: Any) -> QuerySet[OutAsset]:
         # 【P0-25 修复】跨表 JOIN 过滤关联表 is_deleted=False,防止返回已删除资产的出库记录
         # 【性能优化】复用模型 QuerySet 的 with_asset_details() 方法,添加额外 FK
         base_queryset: QuerySet[OutAsset] = (
@@ -183,9 +183,8 @@ class OutAssetSelector:
             )
             .order_by("-outasset_date")
         )
-        # RBAC 行级数据隔离
-        if user:
-            base_queryset = get_asset_linked_queryset_for_user(user, base_queryset)
+        # RBAC 行级数据隔离(user 必填,失败关闭)
+        base_queryset = get_asset_linked_queryset_for_user(user, base_queryset)
         if filters:
             base_queryset = OutAssetSelector._apply_filters(base_queryset, filters)
         return base_queryset
@@ -220,7 +219,7 @@ class OutAssetSelector:
         )
 
     @staticmethod
-    def get_outassets_by_applicant(applicant_jobcode: str, user: Any = None) -> QuerySet[OutAsset]:
+    def get_outassets_by_applicant(applicant_jobcode: str, *, user: Any) -> QuerySet[OutAsset]:
         qs: QuerySet[OutAsset] = (
             OutAsset.objects.filter(
                 asset_recordcode__asset_applicant_recordcode__employee_jobcode=applicant_jobcode,
@@ -229,19 +228,17 @@ class OutAssetSelector:
             .with_asset_details()
             .order_by("-outasset_date")
         )
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)
+        qs = get_asset_linked_queryset_for_user(user, qs)
         return qs
 
     @staticmethod
-    def get_outassets_by_asset(asset_code: str, user: Any = None) -> QuerySet[OutAsset]:
+    def get_outassets_by_asset(asset_code: str, *, user: Any) -> QuerySet[OutAsset]:
         qs: QuerySet[OutAsset] = (
             OutAsset.objects.filter(asset_recordcode__asset_code=asset_code, is_deleted=False)
             .with_asset_details()
             .order_by("-outasset_date")
         )
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)
+        qs = get_asset_linked_queryset_for_user(user, qs)
         return qs
 
     @staticmethod

@@ -57,13 +57,14 @@ class TestRepairMutantsRound2:
             asset_current_status="in_store",
         )
 
-    def _create_repair(self, user):
+    def _create_repair(self, user, full_scope_user):
         return RepairAssetService.create_repair_asset(
             asset_code="A001",
             repair_reason="主板故障",
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
 
     def test_complete_log_all_fields_exact(self, asset, user):
@@ -80,29 +81,29 @@ class TestRepairMutantsRound2:
         assert log.operator_jobcode == user.employee_jobcode
         assert log.operator_name == user.employee_name
 
-    def test_create_repair_log_asset_fields_exact(self, asset, user):
+    def test_create_repair_log_asset_fields_exact(self, asset, user, full_scope_user):
         """送修操作日志资产字段逐字断言(杀 _log_repair_audit 4 个变体)"""
         self._make_broken(asset, "送修机-引擎", "RTX4090/64G")
-        self._create_repair(user)
+        self._create_repair(user, full_scope_user)
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="repair")
         assert log.asset_name == "送修机-引擎"
         assert log.asset_specification == "RTX4090/64G"
         assert log.operator_name == user.employee_name
 
-    def test_create_state_change_log_operator_jobcode(self, asset, user):
+    def test_create_state_change_log_operator_jobcode(self, asset, user, full_scope_user):
         """送修 state_change 日志透传 operator_jobcode(杀 _execute_repair_transition 2 个变体)"""
         self._make_broken(asset, "测试资产", "i7/16G")
-        self._create_repair(user)
+        self._create_repair(user, full_scope_user)
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="state_change")
         assert log.operator_jobcode == user.employee_jobcode
 
-    def test_invalid_transition_detail_matches_fsm_error(self, asset, user):
+    def test_invalid_transition_detail_matches_fsm_error(self, asset, user, full_scope_user):
         """非法流转 detail = FSM 异常原文(杀 detail None/缺省/"None" 3 个变体)"""
         with pytest.raises(InvalidTransitionError) as fsm_exc:
             AssetFSM.repair(asset)
         expected_detail = str(fsm_exc.value)
         with pytest.raises(AppValidationError) as exc:
-            self._create_repair(user)
+            self._create_repair(user, full_scope_user)
         assert exc.value.detail == expected_detail
         assert exc.value.error_code == "INVALID_STATE_TRANSITION"
 
@@ -130,14 +131,14 @@ class TestRepairMutantsRound2:
         assert asset.asset_name == original_name
         assert asset.asset_current_status == "repairing"
 
-    def test_create_locks_by_code_with_two_assets(self, asset, user, storage, asset_type):
+    def test_create_locks_by_code_with_two_assets(self, asset, user, storage, asset_type, full_scope_user):
         """多资产共存时仍按 asset_code 锁定目标行(杀 asset_code 过滤丢失变体)"""
         self._make_second_asset(storage, asset_type)
         self._make_broken(asset, "测试资产", "i7/16G")
-        result = self._create_repair(user)
+        result = self._create_repair(user, full_scope_user)
         assert result.asset_recordcode == asset
 
-    def test_create_ignores_other_asset_in_progress(self, asset, user, storage, asset_type):
+    def test_create_ignores_other_asset_in_progress(self, asset, user, storage, asset_type, full_scope_user):
         """他资产在途维修不阻塞本资产送修(杀 asset_recordcode 过滤丢失变体)"""
         other = self._make_second_asset(storage, asset_type)
         RepairAsset.objects.create(
@@ -148,10 +149,10 @@ class TestRepairMutantsRound2:
             operator_employee=user,
         )
         self._make_broken(asset, "测试资产", "i7/16G")
-        result = self._create_repair(user)
+        result = self._create_repair(user, full_scope_user)
         assert result.pk is not None
 
-    def test_create_ignores_completed_history(self, asset, user):
+    def test_create_ignores_completed_history(self, asset, user, full_scope_user):
         """历史 completed 维修记录不阻塞新送修(杀 repair_status 过滤丢失变体)"""
         RepairAsset.objects.create(
             asset_recordcode=asset,
@@ -161,5 +162,5 @@ class TestRepairMutantsRound2:
             operator_employee=user,
         )
         self._make_broken(asset, "测试资产", "i7/16G")
-        result = self._create_repair(user)
+        result = self._create_repair(user, full_scope_user)
         assert result.pk is not None

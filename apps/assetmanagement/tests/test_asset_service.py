@@ -369,14 +369,15 @@ class TestChangeOutassetEmployee:
 class TestGetAssetStatistics:
     """get_asset_statistics 测试(补充已有 test_services.py 中的用例)"""
 
-    def test_statistics_empty_db(self):
+    def test_statistics_empty_db(self, full_scope_user):
         # [BF-237 口径①] 必填仅关键字——传 True 保持「真实总额路径」语义(空库下恒 0)
-        stats = AssetService.get_asset_statistics(can_view_purchase_price=True)
+        # 【B-47 后续·提交 3】user 亦必填,full_scope_user(superuser)全量统计等价。
+        stats = AssetService.get_asset_statistics(user=full_scope_user, can_view_purchase_price=True)
         assert stats["total_count"] == 0
         assert stats["total_value"] == 0
 
-    def test_statistics_with_assets(self, asset):
-        stats = AssetService.get_asset_statistics(can_view_purchase_price=True)
+    def test_statistics_with_assets(self, asset, full_scope_user):
+        stats = AssetService.get_asset_statistics(user=full_scope_user, can_view_purchase_price=True)
         assert stats["total_count"] >= 1
         assert "status_distribution" in stats
         assert "in_store" in stats["status_distribution"]

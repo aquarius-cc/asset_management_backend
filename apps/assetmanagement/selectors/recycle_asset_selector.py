@@ -48,22 +48,20 @@ class RecycleAssetSelector:
         return RecycleAsset.objects.filter(outasset_recordcode__recordcode=recordcode, is_deleted=False).exists()
 
     @staticmethod
-    def get_by_asset_code(asset_code: str, user: Any = None) -> QuerySet[RecycleAsset]:
+    def get_by_asset_code(asset_code: str, *, user: Any) -> QuerySet[RecycleAsset]:
         # 【性能优化】复用模型 QuerySet 的 with_asset_details() 方法
         qs: QuerySet[RecycleAsset] = RecycleAsset.objects.filter(
             asset_recordcode__asset_code=asset_code, is_deleted=False
         ).with_asset_details()
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)
+        qs = get_asset_linked_queryset_for_user(user, qs)
         return qs
 
     @staticmethod
-    def get_by_outasset_recordcode(outasset_recordcode: str, user: Any = None) -> RecycleAsset | None:
+    def get_by_outasset_recordcode(outasset_recordcode: str, *, user: Any) -> RecycleAsset | None:
         """按出库记录编码查询回收记录"""
         # 【性能优化】复用模型 QuerySet 的 with_asset_details() 方法
         qs: QuerySet[RecycleAsset] = RecycleAsset.objects.filter(
             outasset_recordcode__recordcode=outasset_recordcode, is_deleted=False
         ).with_asset_details()
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)
+        qs = get_asset_linked_queryset_for_user(user, qs)
         return qs.first()

@@ -521,9 +521,10 @@ class AssetService(AssetLifecycleMixin, BatchOperationMixin):
         return asset
 
     @staticmethod
-    def get_asset_statistics(user: Any = None, *, can_view_purchase_price: bool) -> dict[str, Any]:
+    def get_asset_statistics(*, user: Any, can_view_purchase_price: bool) -> dict[str, Any]:
         """透传 AssetSelector.get_asset_statistics。[BF-237 口径①] 形参同款必填仅关键字,
-        由 View 显式注入(生产唯一调用点 asset_view.py statistics action)。"""
+        由 View 显式注入(生产唯一调用点 asset_view.py statistics action)。
+        【B-47 后续·提交 3】user 亦改必填仅关键字,与 Selector 同款失败关闭。"""
         return AssetSelector.get_asset_statistics(user=user, can_view_purchase_price=can_view_purchase_price)
 
     @staticmethod

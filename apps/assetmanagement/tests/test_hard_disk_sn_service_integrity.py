@@ -24,11 +24,11 @@ _SN_VIOLATION = IntegrityError("UNIQUE constraint failed: assetmanagement_harddi
 
 @pytest.mark.django_db
 class TestHardDiskSNIntegrityFallback:
-    def test_create_race_maps_to_duplicate(self, db: Any, asset: Asset) -> None:
+    def test_create_race_maps_to_duplicate(self, db: Any, asset: Asset, admin_auth_user) -> None:
         data = {"harddisk_sn_code": "SN-DUP-1", "harddisk_type": "SSD", "asset_recordcode": asset}
         with patch.object(HardDiskSN.objects, "create", side_effect=_SN_VIOLATION):
             with pytest.raises(AppValidationError) as exc_info:
-                HardDiskSNService.create(data=data)
+                HardDiskSNService.create(data=data, user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"
 
     def test_update_race_maps_to_duplicate(self, db: Any, asset: Asset, admin_auth_user) -> None:
@@ -47,18 +47,18 @@ class TestHardDiskSNIntegrityFallback:
                 HardDiskSNService.batch_save(asset_recordcode=asset.recordcode, disks=disks, user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"
 
-    def test_non_sn_integrity_error_propagates(self, db: Any, asset: Asset) -> None:
+    def test_non_sn_integrity_error_propagates(self, db: Any, asset: Asset, admin_auth_user) -> None:
         """非 SN 的完整性错误不得误标为 DUPLICATE_SN_CODE"""
         data = {"harddisk_sn_code": "SN-DUP-4", "harddisk_type": "SSD", "asset_recordcode": asset}
         other = IntegrityError("UNIQUE constraint failed: assetmanagement_asset.asset_code")
         with patch.object(HardDiskSN.objects, "create", side_effect=other):
             with pytest.raises(IntegrityError):
-                HardDiskSNService.create(data=data)
+                HardDiskSNService.create(data=data, user=admin_auth_user)
 
-    def test_create_precheck_still_fast_fails(self, db: Any, asset: Asset) -> None:
+    def test_create_precheck_still_fast_fails(self, db: Any, asset: Asset, admin_auth_user) -> None:
         """预检未失效时,重复 SN 仍由预检拦截(消息一致)"""
         HardDiskSN.objects.create(asset_recordcode=asset, harddisk_sn_code="SN-DUP-3", harddisk_type="SSD")
         data = {"harddisk_sn_code": "SN-DUP-3", "harddisk_type": "SSD", "asset_recordcode": asset}
         with pytest.raises(AppValidationError) as exc_info:
-            HardDiskSNService.create(data=data)
+            HardDiskSNService.create(data=data, user=admin_auth_user)
         assert exc_info.value.error_code == "DUPLICATE_SN_CODE"

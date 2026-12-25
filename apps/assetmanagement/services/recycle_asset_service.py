@@ -60,7 +60,8 @@ class RecycleAssetService:
         recycle_data: dict[str, Any],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> RecycleAsset:
         """
         创建回收记录
@@ -75,10 +76,9 @@ class RecycleAssetService:
             recycle_data, operator_jobcode
         )
 
-        # BEQ-02 行级隔离: 回收前校验目标资产在用户可见范围内(与 by_asset 查询侧同口径);
-        # 校验置于 RecycleAsset.objects.create 之前, 避免先写后滚的无效写入
-        if user is not None:
-            AssetSelector.ensure_asset_visible(asset, user)
+        # BEQ-02 行级隔离: 回收前校验目标资产在用户可见范围内(DR-1 失败关闭,user 必填;
+        # 校验置于 RecycleAsset.objects.create 之前, 避免先写后滚的无效写入)
+        AssetSelector.ensure_asset_visible(asset, user)
 
         is_broken = recycle_data.pop("is_broken", False)
         broken_reason = recycle_data.pop("broken_reason", "")
@@ -353,7 +353,8 @@ class RecycleAssetService:
         recycle_data_list: list[dict[str, Any]],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         def _create_item(idx: int, recycle_data: dict[str, Any]) -> RecycleAsset:
             return RecycleAssetService.create_recycle_asset(

@@ -49,7 +49,7 @@ class RepairAssetSelector:
         ).exists()
 
     @staticmethod
-    def get_by_asset_code(asset_code: str, user: Any = None) -> QuerySet[RepairAsset]:
+    def get_by_asset_code(asset_code: str, *, user: Any) -> QuerySet[RepairAsset]:
         qs = RepairAsset.objects.filter(asset_recordcode__asset_code=asset_code, is_deleted=False).select_related(
             "asset_recordcode",
             "asset_recordcode__asset_type_recordcode",
@@ -57,6 +57,5 @@ class RepairAssetSelector:
             "asset_recordcode__asset_storage_recordcode",
             "asset_recordcode__asset_manager_recordcode",
         )
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
+        qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
         return qs

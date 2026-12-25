@@ -69,7 +69,7 @@ class TestRepairDefaultsAndFallbacks:
         asset.refresh_from_db()
         assert asset.physical_grade == "poor"
 
-    def test_create_repair_empty_description_stores_none(self, asset, user):
+    def test_create_repair_empty_description_stores_none(self, asset, user, full_scope_user):
         """create_repair_asset 空 repair_description 落库为 None"""
         asset.asset_current_status = "broken"
         asset.save()
@@ -80,11 +80,12 @@ class TestRepairDefaultsAndFallbacks:
             repair_description="",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         result.refresh_from_db()
         assert result.repair_description is None
 
-    def test_create_repair_without_operator_jobcode(self, asset, user):
+    def test_create_repair_without_operator_jobcode(self, asset, user, full_scope_user):
         """create_repair_asset 空 operator_jobcode 时操作人为 None 仍成功"""
         asset.asset_current_status = "broken"
         asset.save()
@@ -92,6 +93,7 @@ class TestRepairDefaultsAndFallbacks:
             asset_code="A001",
             repair_reason="主板故障",
             repair_date="2024-06-01",
+            user=full_scope_user,
         )
         assert isinstance(result, RepairAsset)
         assert result.operator_employee is None
@@ -112,7 +114,7 @@ class TestRepairAuditTrail:
             operator_employee=user,
         )
 
-    def test_create_repair_writes_operation_log(self, asset, user):
+    def test_create_repair_writes_operation_log(self, asset, user, full_scope_user):
         """送修写 REPAIR 操作日志, 含原因"""
         asset.asset_current_status = "broken"
         asset.save()
@@ -122,6 +124,7 @@ class TestRepairAuditTrail:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="repair")
         assert "主板故障" in log.description
@@ -201,7 +204,7 @@ class TestRepairMutantKills:
             operator_employee=user,
         )
 
-    def test_create_duplicate_exact_warning_and_detail(self, asset, user, caplog):
+    def test_create_duplicate_exact_warning_and_detail(self, asset, user, caplog, full_scope_user):
         """重复送修: 日志与错误文案逐字断言"""
         import logging
 
@@ -221,13 +224,14 @@ class TestRepairMutantKills:
                     repair_date="2024-06-01",
                     operator_jobcode=user.employee_jobcode,
                     operator_name=user.employee_name,
+                    user=full_scope_user,
                 )
         assert exc.value.detail == "资产 A001 已有进行中的维修记录,不可重复送修"
         assert any(
             r.getMessage() == f"重复送修被拒绝: asset=A001, operator={user.employee_jobcode}" for r in caplog.records
         )
 
-    def test_create_invalid_transition_error_code(self, asset, user):
+    def test_create_invalid_transition_error_code(self, asset, user, full_scope_user):
         """in_store 送修: INVALID_STATE_TRANSITION 错误码精确断言"""
         with pytest.raises(AppValidationError) as exc:
             RepairAssetService.create_repair_asset(
@@ -236,10 +240,11 @@ class TestRepairMutantKills:
                 repair_date="2024-06-01",
                 operator_jobcode=user.employee_jobcode,
                 operator_name=user.employee_name,
+                user=full_scope_user,
             )
         assert exc.value.error_code == "INVALID_STATE_TRANSITION"
 
-    def test_create_operator_resolved_from_jobcode(self, asset, user):
+    def test_create_operator_resolved_from_jobcode(self, asset, user, full_scope_user):
         """送修成功: 操作人由 jobcode 解析落库"""
         self._make_broken(asset)
         result = RepairAssetService.create_repair_asset(
@@ -248,10 +253,11 @@ class TestRepairMutantKills:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         assert result.operator_employee == user
 
-    def test_create_state_change_log_exact(self, asset, user):
+    def test_create_state_change_log_exact(self, asset, user, full_scope_user):
         """送修状态变更日志: before/after/触发词逐字断言"""
         self._make_broken(asset)
         RepairAssetService.create_repair_asset(
@@ -260,11 +266,12 @@ class TestRepairMutantKills:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="state_change")
         assert log.description == "状态从 broken 变更为 repairing (触发: repair)"
 
-    def test_create_operation_log_exact_description(self, asset, user):
+    def test_create_operation_log_exact_description(self, asset, user, full_scope_user):
         """送修操作日志 description 逐字断言"""
         self._make_broken(asset)
         RepairAssetService.create_repair_asset(
@@ -273,15 +280,16 @@ class TestRepairMutantKills:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="repair")
         assert log.description == "Asset sent for repair: 主板故障"
 
-    def test_create_default_params_fallback(self, asset, user):
+    def test_create_default_params_fallback(self, asset, user, full_scope_user):
         """全默认参调用: 描述落 None, 日志操作人为空串"""
         self._make_broken(asset)
         result = RepairAssetService.create_repair_asset(
-            asset_code="A001", repair_reason="主板故障", repair_date="2024-06-01"
+            asset_code="A001", repair_reason="主板故障", repair_date="2024-06-01", user=full_scope_user
         )
         assert result.repair_description is None
         log = AssetOperationLog.objects.get(asset_code="A001", operation_type="repair")
@@ -442,7 +450,7 @@ class TestRepairTransactionAtomicity:
             operator_employee=user,
         )
 
-    def test_create_repair_rolls_back_on_log_failure(self, asset, user):
+    def test_create_repair_rolls_back_on_log_failure(self, asset, user, full_scope_user):
         """送修中途日志写失败 → 维修记录不存在, 资产状态回 broken"""
         from unittest import mock
 
@@ -456,6 +464,7 @@ class TestRepairTransactionAtomicity:
                     repair_date="2024-06-01",
                     operator_jobcode=user.employee_jobcode,
                     operator_name=user.employee_name,
+                    user=full_scope_user,
                 )
         assert RepairAsset.objects.count() == 0
         asset.refresh_from_db()

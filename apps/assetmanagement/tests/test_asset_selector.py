@@ -137,11 +137,12 @@ class TestAssetSelector:
         queryset = AssetSelector.search_assets(storage_code="S001", user=admin_auth_user)
         assert queryset.count() == 1
 
-    def test_get_asset_statistics(self, asset):
+    def test_get_asset_statistics(self, asset, full_scope_user):
         """获取资产统计信息"""
         # [BF-237 口径①] can_view_purchase_price 必填仅关键字——本用例写于门控不存在
         # 之时,测的是真实总额路径,故显式传 True 保持语义逐字节等同。
-        stats = AssetSelector.get_asset_statistics(can_view_purchase_price=True)
+        # 【B-47 后续·提交 3】user 亦必填,full_scope_user(superuser)全量统计等价。
+        stats = AssetSelector.get_asset_statistics(user=full_scope_user, can_view_purchase_price=True)
         assert "total_count" in stats
         assert "total_value" in stats
         assert "status_distribution" in stats

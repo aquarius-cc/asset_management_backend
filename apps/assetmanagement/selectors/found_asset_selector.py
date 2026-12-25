@@ -42,7 +42,7 @@ class FoundAssetSelector:
         ).exists()
 
     @staticmethod
-    def get_by_asset_code(asset_code: str, user: Any = None) -> QuerySet[FoundAsset]:
+    def get_by_asset_code(asset_code: str, *, user: Any) -> QuerySet[FoundAsset]:
         qs = FoundAsset.objects.filter(
             lost_asset_recordcode__asset_recordcode__asset_code=asset_code,
             is_deleted=False,
@@ -54,6 +54,5 @@ class FoundAssetSelector:
             "lost_asset_recordcode__asset_recordcode__asset_storage_recordcode",
             "lost_asset_recordcode__asset_recordcode__asset_manager_recordcode",
         )
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
+        qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
         return qs

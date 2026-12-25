@@ -139,14 +139,17 @@ class TestAssetService:
 
         assert code1 != code2
 
-    def test_get_asset_statistics(self, asset):
+    def test_get_asset_statistics(self, asset, full_scope_user):
         """
         测试获取资产统计
 
         【修复】对齐 AssetSelector.get_asset_statistics() 实际返回结构:
         {'total_count', 'total_value', 'status_distribution'}
         """
-        stats = AssetService.get_asset_statistics(can_view_purchase_price=True)  # [BF-237 口径①] 必填仅关键字
+        # 【B-47 后续·提交 3】user 亦必填仅关键字,full_scope_user(superuser)全量统计等价
+        stats = AssetService.get_asset_statistics(
+            user=full_scope_user, can_view_purchase_price=True
+        )  # [BF-237 口径①] 必填仅关键字
 
         assert stats["total_count"] >= 1
         assert stats["total_value"] >= 0
@@ -213,7 +216,7 @@ class TestRecycleAssetService:
     【AGENTS 规范】验证回收时清空 asset_applicant、asset_manager、asset_using_location
     """
 
-    def test_create_recycle_asset_clears_fields(self, asset, user, outasset):
+    def test_create_recycle_asset_clears_fields(self, asset, user, outasset, full_scope_user):
         """
         测试回收资产时清空申请人、保管人、使用地点
 
@@ -236,6 +239,7 @@ class TestRecycleAssetService:
             recycle_data=recycle_data,
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
 
         # 验证回收记录创建成功

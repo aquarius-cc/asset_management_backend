@@ -111,7 +111,7 @@ class TestMarkBrokenFromInUse:
         AssetFSM.mark_broken(asset)
         assert asset.asset_current_status == "broken"
 
-    def test_mark_broken_from_in_use_via_service(self, storage, asset_type, user):
+    def test_mark_broken_from_in_use_via_service(self, storage, asset_type, user, full_scope_user):
         from apps.assetmanagement.services.asset_service import AssetService
 
         asset = _make_asset(storage, asset_type, "in_use", "A_FSM_BK2")
@@ -120,6 +120,7 @@ class TestMarkBrokenFromInUse:
             broken_reason="在用时损坏",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
@@ -134,7 +135,7 @@ class TestMarkLostFromInUse:
         AssetFSM.mark_lost(asset)
         assert asset.asset_current_status == "lost"
 
-    def test_mark_lost_from_in_use_via_service(self, storage, asset_type, user):
+    def test_mark_lost_from_in_use_via_service(self, storage, asset_type, user, full_scope_user):
         from apps.assetmanagement.services.asset_service import AssetService
 
         asset = _make_asset(storage, asset_type, "in_use", "A_FSM_LS2")
@@ -143,6 +144,7 @@ class TestMarkLostFromInUse:
             lost_reason="在用时遗失",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "lost"

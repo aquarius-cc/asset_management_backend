@@ -55,9 +55,8 @@ class WasteAssetSelector:
         )
 
     @staticmethod
-    def get_by_asset_code(asset_code: str, user: Any = None) -> QuerySet[WasteAsset]:
+    def get_by_asset_code(asset_code: str, *, user: Any) -> QuerySet[WasteAsset]:
         # 【性能优化】复用模型 QuerySet 的 with_asset_details() 方法
         qs = WasteAsset.objects.filter(asset_recordcode__asset_code=asset_code, is_deleted=False).with_asset_details()
-        if user:
-            qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
+        qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
         return qs

@@ -33,7 +33,14 @@ def get_employee_for_user(user: Any) -> Employee | None:
     获取用户对应的 Employee 记录(带请求级缓存)。
 
     关联方式:AuthUser.auth_username = Employee.employee_jobcode(隐式,无 FK)
+
+    【B-47 后续·提交 1 失败关闭】user 为 None 时返回 None(无 Employee 记录
+    同口径,AUD-21),不再落到 :41 撞 user.auth_username 抛 AttributeError——
+    调用方(unregisteredasset/selectors.py:128 等)的 `if not employee` 分支
+    随即失败关闭(.none()/拒绝),机制层与 get_department_codes_for_user 对称。
     """
+    if user is None:
+        return None  # 失败关闭:None 永不解释为「有 Employee」;调用方 not employee 分支拒绝
     if hasattr(user, "_rbac_employee"):
         return user._rbac_employee  # type: ignore[no-any-return]
 
@@ -56,7 +63,15 @@ def get_department_codes_for_user(user: Any) -> list[str] | None:
     【AUD-21】无 Employee 记录原先返回 None(不限制),但自注册账号天然无 Employee 绑定,
     叠加 AllowAny 注册端点即构成"自注册→全量可见"授权缺口。现反转为空列表(拒绝),
     与 unregisteredasset/selectors.py 对无 Employee 的既有拒绝语义对齐(DR-1)。
+
+    【B-47 后续·提交 1 失败关闭】user 为 None 时同样返回 [](最严兜底),不再落到
+    get_employee_for_user 撞 user.auth_username 抛 AttributeError——三种作用域
+    函数(apply_user_scope / ensure_asset_visible / get_asset_linked_queryset_for_user)
+    对 None 一律失败关闭,从根上消灭"忘传即放行"与 fail-loud 崩溃两种缺口。
+    HTTP 路径 user 恒透传 request.user,本分支仅影响测试直调与显式 None 调用。
     """
+    if user is None:
+        return []  # 失败关闭:None 永不解释为无限制;与 AUD-21 最严兜底同口径
     # 超级管理员:无限制
     if getattr(user, "is_superuser", False):
         return None

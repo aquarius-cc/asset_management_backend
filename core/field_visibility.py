@@ -71,8 +71,10 @@ def strip_purchase_price_from_snapshot(value: Any) -> Any:
     helper 必须补 list 分支。非容器原样返回；幂等（已剔除值再剔结果不变）。
 
     【为何读侧而非写侧】写侧剔除破坏管理员审计完整性（system_admin 需见真实前后
-    价格）；且单价是否入 OC-3 脱敏登记表仍 [待确认]。读侧按角色门控是 BF-237
-    口径①在日志快照面的延伸，不触碰落库数据。
+    价格）；单价刻意不入 OC-3 脱敏登记表 AUDIT_SENSITIVE_FIELD_MASKERS（BF-243/254
+    拍板，登记表仅 employee_phone）——masker 仅对非空 str 生效且跑在 _to_json_safe
+    （Decimal→str）之前、不递归 list，机制不匹配。读侧按角色门控是 BF-237 口径①
+    在日志快照面的延伸，不触碰落库数据。
     """
     if isinstance(value, dict):
         return {k: strip_purchase_price_from_snapshot(v) for k, v in value.items() if k not in PURCHASE_PRICE_FIELDS}

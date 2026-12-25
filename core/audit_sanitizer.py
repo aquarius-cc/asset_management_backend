@@ -15,6 +15,9 @@ from utils.string_utils import mask_phone_number
 
 #: 字段名 → 脱敏函数。新增 PII 字段只在此登记(DR-4: 复用 utils 既有实现)。
 # 2026-12-20 盘点：快照实际字段面仅 employee_phone 含手机号；auth_phone 经核实不入快照，MA-19 口径维持。
+# 2026-12-24 盘点（BF-243/254）：PURCHASE_PRICE_FIELDS（采购单价及派生面）刻意不入本表——管理员需审计
+# 真实前后价格，写侧明文落库、读侧由序列化器 to_representation 按角色剔除；机制亦不匹配（masker 仅对
+# 非空 str 生效、跑在 _to_json_safe 之前、不递归 list）。理由详见 core/field_visibility.py 与活账本 BF-243。
 AUDIT_SENSITIVE_FIELD_MASKERS: dict[str, Callable[[str], str]] = {
     "employee_phone": mask_phone_number,
 }

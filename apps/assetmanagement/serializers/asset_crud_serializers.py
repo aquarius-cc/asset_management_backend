@@ -468,7 +468,8 @@ class AssetOperationLogSerializer(serializers.ModelSerializer):  # type: ignore[
         context 委托机制同构（many=True 子实例经 root 可见），7 个日志读端点
         （operation_log_views 6 视图 + asset_view logs action）均传 context，
         一处改动全覆盖。无 request（spectacular 生成期）不剥离 → schema 基线零 diff。
-        写侧快照保持明文（管理员审计完整性；单价是否入 OC-3 表 [待确认]）。
+        写侧快照保持明文（管理员审计完整性）；单价刻意不入 OC-3 登记表
+        AUDIT_SENSITIVE_FIELD_MASKERS（BF-243/254 拍板，登记表仅 employee_phone）。
         """
         data = super().to_representation(instance)
         if not should_strip_purchase_price(self.context.get("request")):

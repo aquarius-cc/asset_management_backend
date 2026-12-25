@@ -25,18 +25,19 @@
 | action | 200 响应 | 运行时是否消费筛选参数 |
 |:--|:--|:--|
 | ``statistics`` | 聚合字典（非 list） | 是（``filter_queryset(get_queryset())``） |
-| ``export`` | xlsx 二进制（非 list） | 员工域是；其余 10 个资产类导出端点否 |
+| ``export`` | xlsx 二进制（非 list） | 员工域是；其余 12 个裸资产导出端点否 |
 
 【为什么不用 ``@extend_schema(filters=True)``】
 drf-spectacular 提供 ``filters=True`` 覆盖，但它只能挂在**该 action 自身的
-装饰器**上。员工 ``export`` 的 action 定义在 ``ExportExcelMixin``（11 个导出
-端点的唯一实现，DR-1），要逐个 ViewSet 重声明同一 action 等于复制实现，故改用
+装饰器**上。员工 ``export`` 的 action 定义在 ``ExportExcelMixin``（13 个挂载
+导出端点的唯一实现，DR-1；员工侧为覆写委托 ``super().export_excel``），要逐个
+ViewSet 重声明同一 action 等于复制实现，故改用
 本模块：**机制写一次，opt-in 写在被修的 ViewSet 上**（类属性
 ``force_filter_discovery_actions``），未列入的 action 行为与库默认完全一致。
 
 【边界】
 不做「全 ViewSet 一律强制发现」。未列入 ``force_filter_discovery_actions``
-的 action 一律沿用库默认启发式——例如那 10 个资产类导出端点运行时本就**不跑**
+的 action 一律沿用库默认启发式——例如那 12 个裸资产导出端点运行时本就**不跑**
 ``filter_queryset``（走 Mixin 默认 ``get_export_queryset()``），其 OpenAPI 只声明
 ``limit`` / ``offset`` 是**如实**的，强行补筛选参数反而会再次制造
 「文档有、运行时无」的反向失真（BF-049 的另一半教训）。
@@ -78,11 +79,14 @@ class ForceFilterDiscoverySchema(AutoSchema):
 
         class MyViewSet(ModelViewSet):
             schema = ForceFilterDiscoverySchema
-            force_filter_discovery_actions = frozenset({"export", "statistics"})
+            # 名单里是 **action 方法名**（``view.action`` 取自 DRF ``action_map``，
+            # 值即方法名），不是 ``url_path``——``export_excel`` 而非 ``export``
+            # （写错不报错、不警告、静默不生效，OS-2）。
+            force_filter_discovery_actions = frozenset({"export_excel", "statistics"})
             # 只登记「该端点确实同时暴露 search 与 keyword」的 action。
             # 若所列端点并不暴露 keyword,下面这句窄/宽对比就是错的描述,
             # 故不要无脑照抄本例的名单。
-            search_param_description_actions = frozenset({"search", "export"})
+            search_param_description_actions = frozenset({"list", "global_search", "export_excel", "statistics"})
             search_param_note = "本参数为窄口径；同端点 keyword 为宽口径，两者同传为 AND。"
     """
 

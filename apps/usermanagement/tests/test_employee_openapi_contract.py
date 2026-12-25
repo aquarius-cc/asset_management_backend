@@ -16,9 +16,16 @@ BF-050 的三处错误（错误响应结构 / 无处可填的 path 参数 / 虚�
   ``:231`` department_code、``:258`` limit/offset。
 """
 
-import pytest
+import ast
+import inspect
+import textwrap
 
+import pytest
+from django.urls import resolve
+
+from apps.assetmanagement.views.damaged_asset_view import DamagedAssetViewSet
 from apps.usermanagement.models import EmployeeStatus
+from core.excel_export.mixin import ExportExcelMixin
 
 
 EXPORT_URL = "/api/v1/users/employees/export/"
@@ -26,21 +33,69 @@ STATS_URL = "/api/v1/users/employees/statistics/"
 LIST_URL = "/api/v1/users/employees/"
 SORT_URL = "/api/v1/users/employees/sort/"
 
-# 10 个走 Mixin 默认 get_export_queryset()（不跑 filter_queryset）的资产导出端点，
-# 只声明 limit/offset 是如实的。operation-logs 导出自带业务参数 override，不属此类。
-# 全基线共 12 个 export 路径 = 员工 1 + operation-logs 1 + 本集合 10。
-BARE_ASSET_EXPORTS = {
-    "/api/v1/assets/assets/export/",
-    "/api/v1/assets/broken-assets/export/",
-    "/api/v1/assets/contracts/export/",
-    "/api/v1/assets/damaged-assets/export/",
-    "/api/v1/assets/found-assets/export/",
-    "/api/v1/assets/lost-assets/export/",
-    "/api/v1/assets/out-assets/export/",
-    "/api/v1/assets/recycle-assets/export/",
-    "/api/v1/assets/repair-assets/export/",
-    "/api/v1/assets/waste-assets/export/",
-}
+# BF-049 收口（2026-12-25）：裸导出集合不再静态枚举——旧列表锁死 10 条且注释
+# 「全基线共 12」自 BF-099（新增 harddisk-sn / unregistered-assets 两条裸导出）
+# 起即陈旧。现从基线**动态枚举**全部 ``/export/`` 路径，扣除三类豁免后全量纳入，
+# 未来新增导出端点自动落入护栏（fail-closed）。当前口径：全基线 15 条 export
+# 路径 = 13 个 Mixin 挂载端点 + 2 个自实现 APIView；其中裸导出（只声明
+# limit/offset 且运行时不跑 filter_queryset）12 条。
+BARE_EXPORT_EXEMPT_URLS = frozenset(
+    {
+        # 员工导出：BF-049 已修，运行时消费筛选参数，由本文件正向护栏守护
+        EXPORT_URL,
+        # operation-logs / audit-logs：自实现 APIView（非 Mixin），已自带业务筛选参数
+        "/api/v1/assets/operation-logs/export/",
+        "/api/v1/audit-logs/export/",
+    }
+)
+
+# 覆写 get_export_queryset 但**不消费筛选参数**的合法白名单（BF-047 扩展点契约，
+# test_export_excel.py::test_export_uses_overridden_queryset_hook 锁死其合法性）：
+# DamagedAssetViewSet 有意写死 approval_status='pending'（P2-04：页面恒 pending、
+# 无审批状态筛选 UI，沿用默认会把 approved/rejected 泄进「待报废」导出）。
+# 白名单成员必须同时满足下方 AST 断言「覆写体不调用 filter_queryset/filterset」。
+NON_FILTER_OVERRIDING_EXPORT_VIEWS = frozenset({DamagedAssetViewSet})
+
+
+def _bare_export_urls(schema) -> set[str]:
+    """从基线动态枚举裸导出路径（扣除豁免），供双向护栏共用（DR-1）。"""
+    return {url for url in schema["paths"] if url.endswith("/export/")} - BARE_EXPORT_EXEMPT_URLS
+
+
+def _resolve_view_class(url: str):
+    """路径 → ViewSet 类。DRF 3.18 router 视图只暴露 ``.cls``，APIView 暴露
+    ``.view_class``，双取兜底（实测 hasattr(view_class)=False / hasattr(cls)=True）。
+    """
+    func = resolve(url).func
+    view_cls = getattr(func, "cls", None) or getattr(func, "view_class", None)
+    assert view_cls is not None, f"{url} 未解析出视图类"
+    return view_cls
+
+
+def _overridden_get_export_queryset(view_cls) -> bool:
+    """视图类是否覆写了 Mixin 默认 ``get_export_queryset``。"""
+    return view_cls.get_export_queryset is not ExportExcelMixin.get_export_queryset
+
+
+def _assert_no_filter_consuming_call(source: str) -> None:
+    """AST 断言：源码中不存在 ``filter_queryset`` / ``*filterset*`` 调用。
+
+    用 AST 而非文本匹配：``damaged_asset_view.py`` 的 docstring 原文含
+    「ExportExcelMixin 默认不吃 filterset」，文本断言会把说明文案当命中而误红；
+    docstring/注释天然不参与 ``ast.Call`` 遍历。间接封装的筛选调用虽逃过本检查，
+    仍被文档侧「参数集恰为 {limit, offset}」与 ``force_filter_discovery_actions``
+    断言截住——双向护栏闭环。
+    """
+    tree = ast.parse(textwrap.dedent(source))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = getattr(func, "attr", None) or getattr(func, "id", None)
+        assert name is None or (name != "filter_queryset" and "filterset" not in name.lower()), (
+            f"覆写体消费筛选参数: {name}（{inspect.getsourcefile(_assert_no_filter_consuming_call)}"
+            " 所在护栏仅允许非筛选收窄）"
+        )
 
 
 @pytest.fixture(scope="module")
@@ -128,12 +183,39 @@ def test_filter_params_keep_enum_and_pagination_declared(employee_schema):
 
 
 def test_bare_asset_exports_not_overstated(employee_schema):
-    """反向护栏：其余导出端点运行时**不**消费筛选参数，不得顺手工声明。
+    """反向护栏（文档侧）：裸导出端点运行时**不**消费筛选参数，不得顺手工声明。
 
-    误加会制造「文档有、运行时无」的反向失真——和 BF-049 同类，只是方向相反。
+    BF-049 收口：集合改从基线动态枚举（扣三类豁免），不再静态锁死 10 条——
+    误加会制造「文档有、运行时无」的反向失真，和 BF-049 同类、方向相反。
+    非空断言防枚举失效静默空转；参数集恰等 {limit, offset} 锁死「如实声明」。
     """
-    for url in BARE_ASSET_EXPORTS:
+    bare = _bare_export_urls(employee_schema)
+    assert bare, "动态枚举失效：扣除豁免后裸导出集合为空（豁免名单或路径形态已变）"
+    for url in bare:
         assert _param_names(employee_schema, url) == {"limit", "offset"}, url
+
+
+def test_bare_export_views_do_not_consume_filters(employee_schema):
+    """反向护栏（运行时侧，OS-7 双向对称）：裸导出 ViewSet 不得接入筛选。
+
+    与上一条文档侧护栏对称——文档侧锁「只声明 limit/offset」，本条锁「运行时
+    确实不消费筛选参数」。任一裸导出接入 filter_queryset（或手工声明筛选参数）
+    而另一侧未同步，本条即红。三类豁免端点不在此列（员工/operation-logs/
+    audit-logs 已各自支持筛选）。
+    """
+    for url in _bare_export_urls(employee_schema):
+        view_cls = _resolve_view_class(url)
+        if _overridden_get_export_queryset(view_cls):
+            # 合法覆写（如 DamagedAsset 的 P2-04 写死 pending）必须在白名单内，
+            # 且覆写体经 AST 确认不消费筛选参数。
+            assert view_cls in NON_FILTER_OVERRIDING_EXPORT_VIEWS, (
+                f"{url} 的 {view_cls.__name__} 覆写 get_export_queryset 但不在非筛选白名单"
+            )
+            _assert_no_filter_consuming_call(inspect.getsource(view_cls.get_export_queryset))
+        else:
+            # 默认实现：不得经 force_filter_discovery_actions 打开筛选参数发现。
+            forced = getattr(view_cls, "force_filter_discovery_actions", frozenset())
+            assert "export_excel" not in forced, f"{url} 的 {view_cls.__name__} 不应 opt-in export_excel"
 
 
 # ------------------------------------------------------------------ BF-057

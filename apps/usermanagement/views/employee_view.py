@@ -291,11 +291,11 @@ class EmployeeViewSet(  # type: ignore[misc]
     # 【BF-049 局部修复 · 员工域导出端点】Mixin 的 ``export_excel`` 声明了
     # ``parameters=EXPORT_PAGINATION_PARAMETERS``（limit / offset），而 ``keyword`` 是
     # 员工域特有语义（来自 ``get_export_queryset()`` 读 ``?keyword=``），直接加进
-    # Mixin 共享片段会污染另外 10 个资产类导出端点的文档（BF-049 根因）。
+    # Mixin 共享片段会污染另外 12 个裸资产导出端点的文档（BF-049 根因）。
     # 故在此**重声明同一 action** 并委托 Mixin 实现（不复制实现体，DR-1）：
     # 仅补 ``keyword`` 声明；FilterSet 能产出的 employee_status / department_code 与
     # SearchFilter / OrderingFilter 参数由 ``ForceFilterDiscoverySchema`` 找回。
-    # **未动其余 10 个导出端点**：它们走 Mixin 默认 ``get_export_queryset()``，
+    # **未动其余 12 个裸导出端点**：它们走 Mixin 默认 ``get_export_queryset()``，
     # 运行时不跑 ``filter_queryset``，本就**不消费**筛选参数，只声明 limit / offset
     # 是如实的——故 BF-049 为「部分修复」。
     # 两处 type: ignore 均为 django-stubs 把 ``@action`` 方法建模为描述符

@@ -63,8 +63,8 @@ class ExportExcelMixin:
 
         子类若列表口径与 ``get_queryset()`` 不同（如 ``EmployeeViewSet``
         的列表走 ``search_employees`` 语义），覆写本方法对齐自身列表口径，
-        **不得**直接改本方法的默认实现——11 个导出端点的默认行为由此保持
-        字节级不变（DR-1）。
+        **不得**直接改本方法的默认实现——13 个挂载端点中 11 处依赖默认
+        （2 处覆写：Employee / DamagedAsset），默认行为由此保持字节级不变（DR-1）。
         """
         return self.get_queryset()  # type: ignore[attr-defined]
 
@@ -74,7 +74,8 @@ class ExportExcelMixin:
         与 ``get_export_queryset`` 同构的引入范式（BF-047 先例）：默认实现**只**返回
         ``self.export_columns``，**不得解引用 request**——``test_export_excel.py`` 的
         ``_FakeView`` 以 ``request=None`` 调用 ``export_excel()``（:68/:76/:101），
-        解引用即炸。其余 10 个导出端点由此保持行为不变（DR-1）。
+        解引用即炸。其余 12 个导出端点（13 挂载 − AssetViewSet 覆写本钩子）
+        由此保持行为不变（DR-1）。
 
         子类需按角色动态过滤列时覆写本方法（如 AssetViewSet 剔采购单价列，
         BF-237 口径①），**不得**改类级 ``export_columns`` 声明本身——

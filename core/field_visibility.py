@@ -136,7 +136,7 @@ class PurchasePriceExportColumnMixin(ExportExcelMixin):
 
     【类级声明不动】export_columns 类属性保持不变：
     core/tests/test_export_columns_contract.py:32 读类属性做字段可解析护栏，
-    过滤只发生在运行时。未覆写本 Mixin 的其余 10 个导出端点行为逐字节不变
+    过滤只发生在运行时。未覆写本 Mixin 的其余 12 个导出端点行为逐字节不变
     （ExportExcelMixin.get_export_columns 默认返回类属性且不解引用 request）。
 
     【落位 core 而非 apps】AssetViewSet 所在文件已近 DR-5 500 行红线（BR-6 台账

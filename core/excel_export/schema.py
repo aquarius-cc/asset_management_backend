@@ -1,10 +1,12 @@
 """导出端点的 OpenAPI 复用片段。
 
 【为什么需要本模块】
-``ExportExcelMixin.export_excel`` 是全部 11 个导出端点（10 个资产类 +
-员工）的唯一实现，故 schema 声明必须挂在 Mixin 上，否则每个 ViewSet 都要
-复制一份 ``@extend_schema``（DR-1 违反）。操作日志端点不走 Mixin（在
-APIView 中自行编排 queryset），因此把可复用片段抽到本模块，两侧共用。
+``ExportExcelMixin.export_excel`` 是全部 13 个 Mixin 挂载导出端点（12 个
+裸资产导出 + 员工）的唯一实现，故 schema 声明必须挂在 Mixin 上，否则每个
+ViewSet 都要复制一份 ``@extend_schema``（DR-1 违反）。operation-logs /
+audit-logs 两个自实现 APIView 不走 Mixin（自行编排 queryset），因此把可
+复用片段抽到本模块，两侧共用。全基线 export 路径共 15 条（13 Mixin + 2
+APIView）；BF-099 新增 harddisk-sn / unregistered-assets 两条裸导出。
 
 【关于 200 响应 media type】
 drf-spectacular 0.29 的 ``responses`` 字典中，tuple 键 ``(code, media_type)``

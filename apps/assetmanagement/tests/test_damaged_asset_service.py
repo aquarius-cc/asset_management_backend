@@ -18,6 +18,7 @@ from apps.assetmanagement.selectors.damaged_asset_selector import DamagedAssetSe
 from apps.assetmanagement.services.damaged_asset_service import DamagedAssetService
 from apps.assetmanagement.services.repair_asset_service import RepairAssetService
 from apps.authusermanagement.models import AuthUser
+from apps.authusermanagement.tests.factories import SuperUserFactory
 from apps.usermanagement.models import Department, Employee, EmployeeRole
 from core.exceptions import AppValidationError
 from core.tests import TEST_PASSWORD
@@ -111,28 +112,28 @@ def pending_damaged(db, asset_in_use):
 
 @pytest.mark.django_db
 class TestCreateDamagedAsset:
-    def test_create_success(self, asset_recycled_pending):
+    def test_create_success(self, asset_recycled_pending, full_scope_user):
         data = {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
-        result = DamagedAssetService.create_damaged_asset(data)
+        result = DamagedAssetService.create_damaged_asset(data, user=full_scope_user)
         assert result.pk is not None
         assert result.approval_status == "pending"
 
-    def test_create_without_asset_raises(self):
+    def test_create_without_asset_raises(self, full_scope_user):
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.create_damaged_asset({})
+            DamagedAssetService.create_damaged_asset({}, user=full_scope_user)
         assert exc_info.value.error_code == "MISSING_ASSET_CODE"
 
-    def test_create_duplicate_record_raises(self, asset_recycled_pending):
+    def test_create_duplicate_record_raises(self, asset_recycled_pending, full_scope_user):
         DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         with pytest.raises(AppValidationError) as exc_info:
             DamagedAssetService.create_damaged_asset(
-                {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+                {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
             )
         assert exc_info.value.error_code == "DUPLICATE_DAMAGED_RECORD"
 
-    def test_create_integrity_error_mapped_to_business_code(self, asset_recycled_pending):
+    def test_create_integrity_error_mapped_to_business_code(self, asset_recycled_pending, full_scope_user):
         """锁后查重窗口内并发插入: DB 唯一约束兜底映射为业务错误而非通用 400"""
         violation = IntegrityError(
             "duplicate key value violates unique constraint "
@@ -142,39 +143,43 @@ class TestCreateDamagedAsset:
         with mock.patch.object(DamagedAsset.objects, "create", side_effect=violation):
             with pytest.raises(AppValidationError) as exc_info:
                 DamagedAssetService.create_damaged_asset(
-                    {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+                    {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
                 )
         assert exc_info.value.error_code == "DUPLICATE_DAMAGED_RECORD"
 
-    def test_create_non_damaged_integrity_error_propagates(self, asset_recycled_pending):
+    def test_create_non_damaged_integrity_error_propagates(self, asset_recycled_pending, full_scope_user):
         """非待报废表唯一约束的完整性错误不得误标为 DUPLICATE_DAMAGED_RECORD"""
         other = IntegrityError("duplicate key value violates unique constraint 'am_asset_asset_code_key'")
         with mock.patch.object(DamagedAsset.objects, "create", side_effect=other):
             with pytest.raises(IntegrityError) as exc_info:
                 DamagedAssetService.create_damaged_asset(
-                    {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+                    {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
                 )
         assert "DUPLICATE_DAMAGED_RECORD" not in str(exc_info.value)
 
-    def test_create_populates_original_status(self, asset_recycled_pending):
+    def test_create_populates_original_status(self, asset_recycled_pending, full_scope_user):
         """创建时应自动记录申请前状态(审批拒绝回退依据,业务约束 §三.5)"""
         result = DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         result.refresh_from_db()
         assert result.original_status == "recycled_pending"
         asset_recycled_pending.refresh_from_db()
         assert asset_recycled_pending.asset_current_status == Asset.AssetStatus.DAMAGED
 
-    def test_create_in_use_asset_raises(self, asset_in_use):
+    def test_create_in_use_asset_raises(self, asset_in_use, full_scope_user):
         """in_use 资产不允许直接申请报废(须先回收),应抛出 InvalidTransitionError"""
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.create_damaged_asset({"asset_recordcode": asset_in_use, "damaged_asset_number": 1})
+            DamagedAssetService.create_damaged_asset(
+                {"asset_recordcode": asset_in_use, "damaged_asset_number": 1}, user=full_scope_user
+            )
         assert exc_info.value.error_code == "INVALID_STATE_TRANSITION"
 
-    def test_create_from_broken_success(self, asset_broken):
+    def test_create_from_broken_success(self, asset_broken, full_scope_user):
         """CT-3: broken → damaged Service 层正向路径"""
-        result = DamagedAssetService.create_damaged_asset({"asset_recordcode": asset_broken, "damaged_asset_number": 1})
+        result = DamagedAssetService.create_damaged_asset(
+            {"asset_recordcode": asset_broken, "damaged_asset_number": 1}, user=full_scope_user
+        )
         result.refresh_from_db()
         assert result.original_status == "broken"
         asset_broken.refresh_from_db()
@@ -183,7 +188,7 @@ class TestCreateDamagedAsset:
 
 @pytest.mark.django_db
 class TestApproveAssetRecordcode:
-    def test_approve_success(self, asset_damaged, user):
+    def test_approve_success(self, asset_damaged, user, full_scope_user):
         """审批通过:damaged → scrapped"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -195,28 +200,33 @@ class TestApproveAssetRecordcode:
             asset_damaged.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert result["damaged_asset"].approval_status == "approved"
         assert result["waste_asset"].pk is not None
         asset_damaged.refresh_from_db()
         assert asset_damaged.asset_current_status == Asset.AssetStatus.SCRAPPED
 
-    def test_approve_nonexistent_raises(self, user):
+    def test_approve_nonexistent_raises(self, user, full_scope_user):
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.approve_asset_recordcode("NONEXIST", user.employee_jobcode, "审批人")
+            DamagedAssetService.approve_asset_recordcode(
+                "NONEXIST", user.employee_jobcode, "审批人", user=full_scope_user
+            )
         assert exc_info.value.error_code == "DAMAGED_ASSET_NOT_FOUND"
 
-    def test_approve_non_pending_status_raises(self, asset_damaged, user):
+    def test_approve_non_pending_status_raises(self, asset_damaged, user, full_scope_user):
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
             approval_status="approved",
         )
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.approve_asset_recordcode(asset_damaged.recordcode, user.employee_jobcode, "审批人")
+            DamagedAssetService.approve_asset_recordcode(
+                asset_damaged.recordcode, user.employee_jobcode, "审批人", user=full_scope_user
+            )
         assert exc_info.value.error_code == "INVALID_APPROVAL_STATUS"
 
-    def test_approve_registers_notification_on_commit(self, asset_damaged, user):
+    def test_approve_registers_notification_on_commit(self, asset_damaged, user, full_scope_user):
         """审批通过注册 on_commit 通知:提交前不发送,提交后发送(B6)"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -230,6 +240,7 @@ class TestApproveAssetRecordcode:
                     asset_damaged.recordcode,
                     approver_jobcode=user.employee_jobcode,
                     operator_name="审批人",
+                    user=full_scope_user,
                 )
                 mock_notify.assert_not_called()
             assert len(callbacks) == 1
@@ -245,7 +256,7 @@ class TestApproveAssetRecordcode:
 
 @pytest.mark.django_db
 class TestRejectAssetRecordcode:
-    def test_reject_to_broken(self, db, storage, asset_type, user):
+    def test_reject_to_broken(self, db, storage, asset_type, user, full_scope_user):
         """审批拒绝(原状态 broken):damaged → broken"""
         asset = Asset.objects.create(
             asset_code="A_BRK_R",
@@ -267,12 +278,13 @@ class TestRejectAssetRecordcode:
             asset.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert result.approval_status == "rejected"
         asset.refresh_from_db()
         assert asset.asset_current_status == Asset.AssetStatus.BROKEN
 
-    def test_reject_to_lost(self, db, storage, asset_type, user):
+    def test_reject_to_lost(self, db, storage, asset_type, user, full_scope_user):
         """审批拒绝(原状态 lost):damaged → lost"""
         asset = Asset.objects.create(
             asset_code="A_LOST_R",
@@ -294,14 +306,17 @@ class TestRejectAssetRecordcode:
             asset.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert result.approval_status == "rejected"
         asset.refresh_from_db()
         assert asset.asset_current_status == Asset.AssetStatus.LOST
 
-    def test_reject_nonexistent_raises(self, user):
+    def test_reject_nonexistent_raises(self, user, full_scope_user):
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.reject_asset_recordcode("NONEXIST", user.employee_jobcode, "审批人")
+            DamagedAssetService.reject_asset_recordcode(
+                "NONEXIST", user.employee_jobcode, "审批人", user=full_scope_user
+            )
         assert exc_info.value.error_code == "DAMAGED_ASSET_NOT_FOUND"
 
     @pytest.mark.parametrize(
@@ -313,7 +328,9 @@ class TestRejectAssetRecordcode:
             ("in_store", "recycled_pending"),
         ],
     )
-    def test_reject_returns_to_original_status(self, db, storage, asset_type, user, original_status, expected_status):
+    def test_reject_returns_to_original_status(
+        self, db, storage, asset_type, user, original_status, expected_status, full_scope_user
+    ):
         """审批拒绝:damaged → 原状态;缺失/非法原状态兜底 recycled_pending"""
         asset = Asset.objects.create(
             asset_code="A_REJ_P",
@@ -335,22 +352,25 @@ class TestRejectAssetRecordcode:
             asset.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert result.approval_status == "rejected"
         asset.refresh_from_db()
         assert asset.asset_current_status == expected_status
 
-    def test_reject_non_pending_status_raises(self, asset_damaged, user):
+    def test_reject_non_pending_status_raises(self, asset_damaged, user, full_scope_user):
         DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
             approval_status="rejected",
         )
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.reject_asset_recordcode(asset_damaged.recordcode, user.employee_jobcode, "审批人")
+            DamagedAssetService.reject_asset_recordcode(
+                asset_damaged.recordcode, user.employee_jobcode, "审批人", user=full_scope_user
+            )
         assert exc_info.value.error_code == "INVALID_APPROVAL_STATUS"
 
-    def test_reject_registers_notification_on_commit(self, asset_damaged, user):
+    def test_reject_registers_notification_on_commit(self, asset_damaged, user, full_scope_user):
         """审批拒绝注册 on_commit 通知:提交前不发送,提交后发送(B6)"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -364,6 +384,7 @@ class TestRejectAssetRecordcode:
                     asset_damaged.recordcode,
                     approver_jobcode=user.employee_jobcode,
                     operator_name="审批人",
+                    user=full_scope_user,
                 )
                 mock_notify.assert_not_called()
             assert len(callbacks) == 1
@@ -379,7 +400,7 @@ class TestRejectAssetRecordcode:
 
 @pytest.mark.django_db
 class TestCancelAssetRecordcode:
-    def test_cancel_success(self, asset_damaged):
+    def test_cancel_success(self, asset_damaged, full_scope_user):
         """取消报废:damaged → original_status(in_use),与 reject 回退目标一致"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -391,6 +412,7 @@ class TestCancelAssetRecordcode:
             asset_damaged.recordcode,
             operator_jobcode="U001",
             operator_name="操作人",
+            user=full_scope_user,
         )
         asset_damaged.refresh_from_db()
         assert asset_damaged.asset_current_status == Asset.AssetStatus.IN_USE
@@ -413,25 +435,25 @@ class TestCancelAssetRecordcode:
         assert asset_damaged.asset_current_status == Asset.AssetStatus.BROKEN
         assert result["success_count"] == 1
 
-    def test_cancel_nonexistent_raises(self):
+    def test_cancel_nonexistent_raises(self, full_scope_user):
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.cancel_asset_recordcode("NONEXIST")
+            DamagedAssetService.cancel_asset_recordcode("NONEXIST", user=full_scope_user)
         assert exc_info.value.error_code == "DAMAGED_ASSET_NOT_FOUND"
 
-    def test_cancel_non_pending_status_raises(self, asset_damaged):
+    def test_cancel_non_pending_status_raises(self, asset_damaged, full_scope_user):
         DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
             approval_status="approved",
         )
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.cancel_asset_recordcode(asset_damaged.recordcode)
+            DamagedAssetService.cancel_asset_recordcode(asset_damaged.recordcode, user=full_scope_user)
         assert exc_info.value.error_code == "INVALID_APPROVAL_STATUS"
 
 
 @pytest.mark.django_db
 class TestUpdateDamagedAsset:
-    def test_update_success(self, asset_damaged):
+    def test_update_success(self, asset_damaged, full_scope_user):
         """更新待报废记录应成功并产生含操作人的审计日志(BE-05P2)"""
         dmg = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -443,6 +465,7 @@ class TestUpdateDamagedAsset:
             update_data={"damaged_asset_description": "更新后描述"},
             operator_jobcode="U001",
             operator_name="测试操作人",
+            user=full_scope_user,
         )
         result.refresh_from_db()
         assert result.damaged_asset_description == "更新后描述"
@@ -453,16 +476,17 @@ class TestUpdateDamagedAsset:
         assert log is not None, "更新待报废记录应产生操作日志"
         assert log.operator_jobcode == "U001"
 
-    def test_update_not_found_raises(self):
+    def test_update_not_found_raises(self, full_scope_user):
         with pytest.raises(AppValidationError) as exc_info:
             DamagedAssetService.update_damaged_asset(
                 recordcode="NONEXIST",
                 update_data={"damaged_asset_description": "x"},
                 operator_jobcode="U001",
+                user=full_scope_user,
             )
         assert exc_info.value.error_code == "DAMAGED_RECORD_NOT_FOUND"
 
-    def test_update_invalid_fields_ignored(self, asset_damaged):
+    def test_update_invalid_fields_ignored(self, asset_damaged, full_scope_user):
         dmg = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
@@ -471,6 +495,7 @@ class TestUpdateDamagedAsset:
             recordcode=dmg.recordcode,
             update_data={"invalid_field": "忽略", "damaged_asset_description": "有效"},
             operator_jobcode="U001",
+            user=full_scope_user,
         )
         result.refresh_from_db()
         assert result.damaged_asset_description == "有效"
@@ -480,49 +505,52 @@ class TestUpdateDamagedAsset:
 class TestDamagedSlotRelease:
     """PR-2 方案X: 软删(驳回/取消)释放唯一槽位,允许同一资产重新申请报废"""
 
-    def test_reapply_after_cancel_succeeds(self, asset_recycled_pending):
+    def test_reapply_after_cancel_succeeds(self, asset_recycled_pending, full_scope_user):
         DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         DamagedAssetService.cancel_asset_recordcode(
             asset_recycled_pending.recordcode,
             operator_jobcode="U001",
             operator_name="操作人",
+            user=full_scope_user,
         )
         assert DamagedAssetSelector.exists_by_asset_code(asset_recycled_pending.asset_code) is False
         result = DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         assert result.approval_status == "pending"
         asset_recycled_pending.refresh_from_db()
         assert asset_recycled_pending.asset_current_status == Asset.AssetStatus.DAMAGED
 
-    def test_reapply_after_reject_succeeds(self, asset_recycled_pending, user):
+    def test_reapply_after_reject_succeeds(self, asset_recycled_pending, user, full_scope_user):
         DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         reject_result = DamagedAssetService.reject_asset_recordcode(
             asset_recycled_pending.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert reject_result.approval_status == "rejected"
         assert DamagedAssetSelector.exists_by_asset_code(asset_recycled_pending.asset_code) is False
         result = DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         assert result.approval_status == "pending"
         asset_recycled_pending.refresh_from_db()
         assert asset_recycled_pending.asset_current_status == Asset.AssetStatus.DAMAGED
 
-    def test_cancel_soft_deletes_releases_slot(self, asset_recycled_pending):
+    def test_cancel_soft_deletes_releases_slot(self, asset_recycled_pending, full_scope_user):
         created = DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         DamagedAssetService.cancel_asset_recordcode(
             asset_recycled_pending.recordcode,
             operator_jobcode="U001",
             operator_name="操作人",
+            user=full_scope_user,
         )
         assert DamagedAsset.all_objects.filter(recordcode=created.recordcode).exists() is True
         tombstone = DamagedAsset.all_objects.get(recordcode=created.recordcode)
@@ -530,14 +558,15 @@ class TestDamagedSlotRelease:
         assert DamagedAsset.objects.filter(recordcode=created.recordcode).exists() is False
         assert DamagedAssetSelector.exists_by_asset_code(asset_recycled_pending.asset_code) is False
 
-    def test_reject_soft_deletes_and_keeps_tombstone(self, asset_recycled_pending, user):
+    def test_reject_soft_deletes_and_keeps_tombstone(self, asset_recycled_pending, user, full_scope_user):
         created = DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         result = DamagedAssetService.reject_asset_recordcode(
             asset_recycled_pending.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         assert result.is_deleted is True
         assert result.approval_status == "rejected"
@@ -547,23 +576,24 @@ class TestDamagedSlotRelease:
         assert log is not None, "驳回应产生资产级状态变更审计日志"
         assert "触发: reject" in log.description
 
-    def test_tombstone_and_active_coexist(self, asset_recycled_pending, user):
+    def test_tombstone_and_active_coexist(self, asset_recycled_pending, user, full_scope_user):
         DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         DamagedAssetService.reject_asset_recordcode(
             asset_recycled_pending.recordcode,
             approver_jobcode=user.employee_jobcode,
             operator_name="审批人",
+            user=full_scope_user,
         )
         DamagedAssetService.create_damaged_asset(
-            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}
+            {"asset_recordcode": asset_recycled_pending, "damaged_asset_number": 1}, user=full_scope_user
         )
         assert DamagedAsset.objects.filter(asset_recordcode=asset_recycled_pending).count() == 1
         assert DamagedAsset.all_objects.filter(asset_recordcode=asset_recycled_pending).count() == 2
         assert DamagedAssetSelector.exists_by_asset_code(asset_recycled_pending.asset_code) is True
 
-    def test_approved_record_still_blocks_reapply(self, asset_damaged, user):
+    def test_approved_record_still_blocks_reapply(self, asset_damaged, user, full_scope_user):
         """已批准记录保持 active,唯一槽位不释放: 同一资产不得重新申请"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
@@ -573,7 +603,9 @@ class TestDamagedSlotRelease:
         )
         assert DamagedAssetSelector.exists_by_asset_code(asset_damaged.asset_code) is True
         with pytest.raises(AppValidationError) as exc_info:
-            DamagedAssetService.create_damaged_asset({"asset_recordcode": asset_damaged, "damaged_asset_number": 1})
+            DamagedAssetService.create_damaged_asset(
+                {"asset_recordcode": asset_damaged, "damaged_asset_number": 1}, user=full_scope_user
+            )
         assert exc_info.value.error_code == "DUPLICATE_DAMAGED_RECORD"
 
 
@@ -615,7 +647,14 @@ def cross_dept_data(db, storage, asset_type):
         asset_manager_recordcode=Employee.objects.get(employee_jobcode="holder_b"),
         asset_current_status=Asset.AssetStatus.RECYCLED_PENDING,
     )
-    record = DamagedAssetService.create_damaged_asset({"asset_recordcode": asset_b, "damaged_asset_number": 1})
+    # 【B-47 后续·提交 3】create_damaged_asset 现 user 必填;本夹具建 B 部门资产记录,
+    # 不能用部门经理 user(会触发作用域过滤),用全量 superuser 建记录(建记录非断言点)
+    _full_user = SuperUserFactory.create(
+        auth_username="xdept_fullscope", password=TEST_PASSWORD, auth_phone="13800000099"
+    )
+    record = DamagedAssetService.create_damaged_asset(
+        {"asset_recordcode": asset_b, "damaged_asset_number": 1}, user=_full_user
+    )
     asset_b.refresh_from_db()
     return {"asset_b": asset_b, "record": record, "user_a": user_a, "user_b": user_b}
 
@@ -744,7 +783,9 @@ class TestRevertTargetSelfHeal:
         assert log.operator_jobcode == operator_jobcode
         assert log.operator_name == operator_name
 
-    def test_reject_repairing_with_active_record_returns_repairing(self, db, storage, asset_type, user):
+    def test_reject_repairing_with_active_record_returns_repairing(
+        self, db, storage, asset_type, user, full_scope_user
+    ):
         """合法路径屏障: 维修中直接申请报废(IN_PROGRESS 记录仍在) → reject 回 repairing 且维修可继续完成"""
         asset = self._make_asset(storage, asset_type, "A_M03_LEG", Asset.AssetStatus.BROKEN)
         RepairAssetService.create_repair_asset(
@@ -753,6 +794,7 @@ class TestRevertTargetSelfHeal:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         asset.refresh_from_db()
         asset.asset_current_status = Asset.AssetStatus.DAMAGED
@@ -760,7 +802,7 @@ class TestRevertTargetSelfHeal:
         self._make_pending_sheet(asset, "repairing")
 
         DamagedAssetService.reject_asset_recordcode(
-            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "repairing"
@@ -773,44 +815,44 @@ class TestRevertTargetSelfHeal:
         asset.refresh_from_db()
         assert asset.asset_current_status == "recycled_pending"
 
-    def test_reject_repairing_legacy_without_record_self_heals(self, db, storage, asset_type, user):
+    def test_reject_repairing_legacy_without_record_self_heals(self, db, storage, asset_type, user, full_scope_user):
         """存量搁浅自愈: original_status=repairing 且无维修记录 → reject 回 broken + [M03-HEAL] 日志"""
         asset = self._make_asset(storage, asset_type, "A_M03_N", Asset.AssetStatus.DAMAGED)
         self._make_pending_sheet(asset, "repairing")
 
         DamagedAssetService.reject_asset_recordcode(
-            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
         self._assert_heal_log("A_M03_N", operator_jobcode=user.employee_jobcode, operator_name="审批人")
 
-    def test_reject_repairing_legacy_failed_record_self_heals(self, db, storage, asset_type, user):
+    def test_reject_repairing_legacy_failed_record_self_heals(self, db, storage, asset_type, user, full_scope_user):
         """存量搁浅自愈: original_status=repairing 且维修记录已 FAILED → reject 回 broken + [M03-HEAL] 日志"""
         asset = self._make_asset(storage, asset_type, "A_M03_F", Asset.AssetStatus.DAMAGED)
         self._make_repair_record(asset, user, "failed")
         self._make_pending_sheet(asset, "repairing")
 
         DamagedAssetService.reject_asset_recordcode(
-            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
         self._assert_heal_log("A_M03_F", operator_jobcode=user.employee_jobcode, operator_name="审批人")
 
-    def test_cancel_repairing_legacy_self_heals(self, db, storage, asset_type, user):
+    def test_cancel_repairing_legacy_self_heals(self, db, storage, asset_type, user, full_scope_user):
         """存量搁浅自愈: cancel 同构 → 回 broken + [M03-HEAL] 日志"""
         asset = self._make_asset(storage, asset_type, "A_M03_C", Asset.AssetStatus.DAMAGED)
         self._make_pending_sheet(asset, "repairing")
 
         DamagedAssetService.cancel_asset_recordcode(
-            asset.recordcode, operator_jobcode=user.employee_jobcode, operator_name="用户"
+            asset.recordcode, operator_jobcode=user.employee_jobcode, operator_name="用户", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
         self._assert_heal_log("A_M03_C", operator_jobcode=user.employee_jobcode, operator_name="用户")
 
-    def test_fail_repair_reject_full_chain_recovers(self, db, storage, asset_type, user):
+    def test_fail_repair_reject_full_chain_recovers(self, db, storage, asset_type, user, full_scope_user):
         """M-03 全链(reject): 送修 → 维修失败 → reject → broken → 重新送修 → 维修完成"""
         asset = self._make_asset(storage, asset_type, "A_M03_FR", Asset.AssetStatus.BROKEN)
         RepairAssetService.create_repair_asset(
@@ -819,6 +861,7 @@ class TestRevertTargetSelfHeal:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         RepairAssetService.fail_repair(
             asset_code="A_M03_FR",
@@ -829,7 +872,7 @@ class TestRevertTargetSelfHeal:
         assert sheet.original_status == "broken"
 
         DamagedAssetService.reject_asset_recordcode(
-            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
@@ -840,6 +883,7 @@ class TestRevertTargetSelfHeal:
             repair_date="2024-06-05",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         RepairAssetService.complete_repair(
             asset_code="A_M03_FR",
@@ -849,7 +893,7 @@ class TestRevertTargetSelfHeal:
         asset.refresh_from_db()
         assert asset.asset_current_status == "recycled_pending"
 
-    def test_fail_repair_cancel_full_chain_recovers(self, db, storage, asset_type, user):
+    def test_fail_repair_cancel_full_chain_recovers(self, db, storage, asset_type, user, full_scope_user):
         """M-03 全链(cancel): 送修 → 维修失败 → cancel → broken → 重新送修 → 维修完成"""
         asset = self._make_asset(storage, asset_type, "A_M03_FC", Asset.AssetStatus.BROKEN)
         RepairAssetService.create_repair_asset(
@@ -858,6 +902,7 @@ class TestRevertTargetSelfHeal:
             repair_date="2024-06-01",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         RepairAssetService.fail_repair(
             asset_code="A_M03_FC",
@@ -865,7 +910,7 @@ class TestRevertTargetSelfHeal:
             operator_name=user.employee_name,
         )
         DamagedAssetService.cancel_asset_recordcode(
-            asset.recordcode, operator_jobcode=user.employee_jobcode, operator_name="用户"
+            asset.recordcode, operator_jobcode=user.employee_jobcode, operator_name="用户", user=full_scope_user
         )
         asset.refresh_from_db()
         assert asset.asset_current_status == "broken"
@@ -876,6 +921,7 @@ class TestRevertTargetSelfHeal:
             repair_date="2024-06-05",
             operator_jobcode=user.employee_jobcode,
             operator_name=user.employee_name,
+            user=full_scope_user,
         )
         RepairAssetService.complete_repair(
             asset_code="A_M03_FC",
@@ -903,7 +949,7 @@ def stale_sheet(monkeypatch):
 class TestApprovalWriteScope:
     """BF-240: approve/reject 审批写集收窄为 update_fields 定向写,非审批字段不被全量回写覆盖"""
 
-    def test_approve_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet):
+    def test_approve_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet, full_scope_user):
         sheet = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
@@ -912,14 +958,17 @@ class TestApprovalWriteScope:
             damaged_asset_description="已持久化的报废原因",
         )
         DamagedAssetService.approve_asset_recordcode(
-            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset_damaged.recordcode,
+            approver_jobcode=user.employee_jobcode,
+            operator_name="审批人",
+            user=full_scope_user,
         )
         sheet.refresh_from_db()
         assert sheet.damaged_asset_description == "已持久化的报废原因"
         assert sheet.approval_status == DamagedAsset.ApprovalStatus.APPROVED
         assert sheet.approver_id == user.recordcode
 
-    def test_approve_refreshes_updated_at(self, asset_damaged, user):
+    def test_approve_refreshes_updated_at(self, asset_damaged, user, full_scope_user):
         sheet = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
@@ -929,12 +978,15 @@ class TestApprovalWriteScope:
         old_ts = timezone.now() - timedelta(days=1)
         DamagedAsset.objects.filter(pk=sheet.pk).update(updated_at=old_ts)  # 绕过 auto_now 造旧值
         DamagedAssetService.approve_asset_recordcode(
-            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset_damaged.recordcode,
+            approver_jobcode=user.employee_jobcode,
+            operator_name="审批人",
+            user=full_scope_user,
         )
         sheet.refresh_from_db()
         assert sheet.updated_at > old_ts
 
-    def test_reject_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet):
+    def test_reject_preserves_non_approval_fields(self, asset_damaged, user, stale_sheet, full_scope_user):
         sheet = DamagedAsset.objects.create(
             asset_recordcode=asset_damaged,
             damaged_asset_number=1,
@@ -943,7 +995,10 @@ class TestApprovalWriteScope:
             damaged_asset_description="已持久化的报废原因",
         )
         DamagedAssetService.reject_asset_recordcode(
-            asset_damaged.recordcode, approver_jobcode=user.employee_jobcode, operator_name="审批人"
+            asset_damaged.recordcode,
+            approver_jobcode=user.employee_jobcode,
+            operator_name="审批人",
+            user=full_scope_user,
         )
         tombstone = DamagedAsset.all_objects.get(pk=sheet.pk)  # reject 软删后查墓碑
         assert tombstone.damaged_asset_description == "已持久化的报废原因"

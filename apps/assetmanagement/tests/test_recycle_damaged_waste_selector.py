@@ -83,7 +83,7 @@ class TestRecycleAssetSelector:
         assert RecycleAssetSelector.exists_by_outasset(outasset.recordcode) is True
         assert RecycleAssetSelector.exists_by_outasset("notexist") is False
 
-    def test_get_by_asset_code(self, asset, user):
+    def test_get_by_asset_code(self, asset, user, full_scope_user):
         """按资产编码获取回收记录"""
         outasset = OutAsset.objects.create(
             asset_recordcode=asset,
@@ -94,7 +94,7 @@ class TestRecycleAssetSelector:
             outasset_recordcode=outasset,
             recycle_asset_date="2024-01-02",
         )
-        queryset = RecycleAssetSelector.get_by_asset_code("A001")
+        queryset = RecycleAssetSelector.get_by_asset_code("A001", user=full_scope_user)
         assert queryset.count() == 1
 
 
@@ -131,35 +131,35 @@ class TestDamagedAssetSelector:
         assert DamagedAssetSelector.exists_by_asset_code("A001") is True
         assert DamagedAssetSelector.exists_by_asset_code("NOTEXIST") is False
 
-    def test_get_by_asset_code(self, asset, user):
+    def test_get_by_asset_code(self, asset, user, full_scope_user):
         """按资产编码获取报废记录"""
         _ = DamagedAsset.objects.create(
             asset_recordcode=asset,
         )
-        queryset = DamagedAssetSelector.get_by_asset_code("A001")
+        queryset = DamagedAssetSelector.get_by_asset_code("A001", user=full_scope_user)
         assert queryset.count() == 1
 
-    def test_get_asset_recordcode_for_update_hit(self, asset):
+    def test_get_asset_recordcode_for_update_hit(self, asset, full_scope_user):
         """命中:单查询返回加锁实例,可在事务内使用(CT-1)"""
         from django.db import transaction
 
         damaged = DamagedAsset.objects.create(asset_recordcode=asset)
         with transaction.atomic():
-            result = DamagedAssetSelector.get_asset_recordcode_for_update(asset.recordcode)
+            result = DamagedAssetSelector.get_asset_recordcode_for_update(asset.recordcode, user=full_scope_user)
         assert result.recordcode == damaged.recordcode
         assert result.asset_recordcode_id == asset.recordcode
 
-    def test_get_asset_recordcode_for_update_missing_raises(self):
+    def test_get_asset_recordcode_for_update_missing_raises(self, full_scope_user):
         """缺失:抛 DoesNotExist(CT-1 语义锁)"""
         with pytest.raises(DamagedAsset.DoesNotExist):
-            DamagedAssetSelector.get_asset_recordcode_for_update("NONEXIST")
+            DamagedAssetSelector.get_asset_recordcode_for_update("NONEXIST", user=full_scope_user)
 
-    def test_get_asset_recordcode_for_update_soft_deleted_raises(self, asset):
+    def test_get_asset_recordcode_for_update_soft_deleted_raises(self, asset, full_scope_user):
         """软删除:等同不存在,抛 DoesNotExist(CT-1)"""
         damaged = DamagedAsset.objects.create(asset_recordcode=asset)
         damaged.delete()
         with pytest.raises(DamagedAsset.DoesNotExist):
-            DamagedAssetSelector.get_asset_recordcode_for_update(asset.recordcode)
+            DamagedAssetSelector.get_asset_recordcode_for_update(asset.recordcode, user=full_scope_user)
 
 
 @pytest.mark.django_db
@@ -198,7 +198,7 @@ class TestWasteAssetSelector:
         queryset = WasteAssetSelector.get_all_asset_recordcodes()
         assert queryset.count() == 1
 
-    def test_get_by_asset_code(self, asset, user):
+    def test_get_by_asset_code(self, asset, user, full_scope_user):
         """按资产编码获取报废记录"""
         damaged = DamagedAsset.objects.create(
             asset_recordcode=asset,
@@ -208,5 +208,5 @@ class TestWasteAssetSelector:
             damaged_recordcode=damaged,
             waste_asset_date="2024-01-01",
         )
-        queryset = WasteAssetSelector.get_by_asset_code("A001")
+        queryset = WasteAssetSelector.get_by_asset_code("A001", user=full_scope_user)
         assert queryset.count() == 1

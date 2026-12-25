@@ -37,7 +37,8 @@ class DamagedAssetService:
         damaged_data: dict[str, Any],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> DamagedAsset:
         asset = damaged_data.get("asset_recordcode")
         if not asset:
@@ -46,9 +47,9 @@ class DamagedAssetService:
         # B12/TOCTOU 修复: 先锁资产行,再在锁内做 RBAC、查重与建记录,并发在资产行锁上串行化
         asset = Asset.objects.select_for_update().get(pk=asset.pk)
 
-        # BEQ-02 行级隔离: 创建前校验目标资产在用户可见范围内(与 by_asset 查询侧同口径)
-        if user is not None:
-            AssetSelector.ensure_asset_visible(asset, user)
+        # BEQ-02 行级隔离: 创建前校验目标资产在用户可见范围内(DR-1 失败关闭,
+        # user 必填;None 经 ensure_asset_visible → ASSET_NOT_VISIBLE,不再静默跳过)
+        AssetSelector.ensure_asset_visible(asset, user)
 
         if DamagedAssetSelector.exists_by_asset_code(asset.asset_code):
             raise AppValidationError(
@@ -97,7 +98,8 @@ class DamagedAssetService:
         update_data: dict[str, Any],
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> DamagedAsset:
         """
         更新待报废记录(select_for_update 防并发覆盖)
@@ -139,7 +141,7 @@ class DamagedAssetService:
     @staticmethod
     @transaction.atomic
     def approve_asset_recordcode(
-        asset_recordcode_code: str, approver_jobcode: str, operator_name: str, user: Any | None = None
+        asset_recordcode_code: str, approver_jobcode: str, operator_name: str, *, user: Any
     ) -> dict[str, Any]:
         """
         审批通过待报废申请
@@ -250,7 +252,7 @@ class DamagedAssetService:
     @staticmethod
     @transaction.atomic
     def reject_asset_recordcode(
-        asset_recordcode_code: str, approver_jobcode: str, operator_name: str, user: Any | None = None
+        asset_recordcode_code: str, approver_jobcode: str, operator_name: str, *, user: Any
     ) -> DamagedAsset:
         """
         审批拒绝待报废申请
@@ -326,15 +328,21 @@ class DamagedAssetService:
         asset_recordcode_code: str,
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> None:
         """
         取消待报废申请
+
+        【B-47 后续·提交 2】user 改 kw-only 必填(*, user: Any,置于 operator_name 之后,
+        前置参数形态不变)——经 get_asset_recordcode_for_update(同为必填)传导部门行级隔离,
+        忘传即 TypeError 当场暴露,杜绝 fail-open 静默放行。
 
         Args:
             asset_recordcode_code: 资产recordcode
             operator_jobcode: 操作人工号
             operator_name: 操作人姓名
+            user: 请求用户(必填 kw-only,启用部门行级隔离)
         """
         try:
             damaged_asset = DamagedAssetSelector.get_asset_recordcode_for_update(asset_recordcode_code, user=user)

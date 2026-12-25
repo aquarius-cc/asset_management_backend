@@ -18,6 +18,7 @@ from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, BrokenAsset, FoundAsset, LostAsset
 from apps.assetmanagement.models.operation_log import AssetOperationLog
 from apps.assetmanagement.selectors.asset_selector import AssetSelector
+from apps.assetmanagement.services.asset_lifecycle_visibility import _visible_asset_of
 from apps.assetmanagement.services.operation_log_service import OperationLogService
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 
@@ -128,9 +129,9 @@ def _run_lifecycle_transition(
     if asset is None:
         raise AppValidationError(detail=f"资产 {asset_code} 不存在", error_code="ASSET_NOT_FOUND")
 
-    # BEQ-02 行级隔离: 创建前校验目标资产在用户可见范围内(与 by_asset 查询侧同口径)
-    if user is not None:
-        AssetSelector.ensure_asset_visible(asset, user)
+    # BEQ-02 行级隔离: 创建前校验目标资产在用户可见范围内(DR-1 失败关闭,
+    # user 必填;None 经 ensure_asset_visible → ASSET_NOT_VISIBLE,不再静默跳过)
+    AssetSelector.ensure_asset_visible(asset, user)
 
     # 幂等分支: 状态已到目标时复用现有记录或补建(不触发 FSM, 见 helper docstring)
     idempotent = _find_existing_or_rebuild(
@@ -181,8 +182,9 @@ class AssetLifecycleMixin:
         broken_description: str = "",
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
         broken_date: date | None = None,
+        *,
+        user: Any,
     ) -> BrokenAsset:
         """标记资产为已损坏, 返回创建的 BrokenAsset 记录(batch 响应按该记录序列化)"""
         record_kwargs: dict[str, Any] = {
@@ -216,8 +218,9 @@ class AssetLifecycleMixin:
         lost_description: str = "",
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
         lost_date: date | None = None,
+        *,
+        user: Any,
     ) -> LostAsset:
         """标记资产为已遗失, 返回创建的 LostAsset 记录(batch 响应按该记录序列化)"""
         record_kwargs: dict[str, Any] = {
@@ -251,8 +254,9 @@ class AssetLifecycleMixin:
         found_description: str = "",
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
         found_date: date | None = None,
+        *,
+        user: Any,
     ) -> FoundAsset:
         """找回遗失资产(转入待发放状态), 返回创建的 FoundAsset 记录"""
         from core.exceptions import AppValidationError
@@ -261,9 +265,9 @@ class AssetLifecycleMixin:
         if asset is None:
             raise AppValidationError(detail=f"资产 {asset_code} 不存在", error_code="ASSET_NOT_FOUND")
 
-        # BEQ-02 行级隔离: 找回前校验目标资产在用户可见范围内(与 _run_lifecycle_transition 同口径)
-        if user is not None:
-            AssetSelector.ensure_asset_visible(asset, user)
+        # BEQ-02 行级隔离: 找回前校验目标资产在用户可见范围内(DR-1 失败关闭,
+        # user 必填;None 经 ensure_asset_visible → ASSET_NOT_VISIBLE,不再静默跳过)
+        AssetSelector.ensure_asset_visible(asset, user)
 
         lost_record = LostAsset.objects.filter(asset_recordcode=asset).order_by("id").first()
         if lost_record is None:
@@ -314,16 +318,17 @@ class AssetLifecycleMixin:
         recordcode: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """软删除维修记录(进行中的记录拒绝,防止资产卡死 repairing)"""
         from apps.assetmanagement.models import RepairAsset
 
         obj = RepairAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
-        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
-        if user is not None and obj.asset_recordcode is not None:
-            AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
+        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
+        # 失败关闭;孤儿 FK → ASSET_NOT_FOUND 受控错误,不再 500;校验不过不落审计)
+        asset = _visible_asset_of(obj, user)
 
         if obj.repair_status == RepairAsset.RepairStatus.IN_PROGRESS:
             from core.exceptions import AppValidationError
@@ -336,9 +341,9 @@ class AssetLifecycleMixin:
         obj.delete()
 
         AuditLogger.log_operation(
-            asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
-            asset_name=obj.asset_recordcode.asset_name,  # type: ignore[union-attr]
-            asset_specification=obj.asset_recordcode.asset_specification,  # type: ignore[union-attr]
+            asset_code=asset.asset_code,
+            asset_name=asset.asset_name,
+            asset_specification=asset.asset_specification,
             operation_type=AssetOperationLog.OperationType.DELETE,
             description=f"维修记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
@@ -353,20 +358,21 @@ class AssetLifecycleMixin:
         recordcode: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """软删除损坏资产记录(事务包裹、逐条校验、审计日志)"""
         obj = BrokenAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
-        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
-        if user is not None and obj.asset_recordcode is not None:
-            AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
+        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
+        # 失败关闭;孤儿 FK → ASSET_NOT_FOUND 受控错误,不再 500;校验不过不落审计)
+        asset = _visible_asset_of(obj, user)
         obj.delete()
 
         AuditLogger.log_operation(
-            asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
-            asset_name=obj.asset_recordcode.asset_name,  # type: ignore[union-attr]
-            asset_specification=obj.asset_recordcode.asset_specification,  # type: ignore[union-attr]
+            asset_code=asset.asset_code,
+            asset_name=asset.asset_name,
+            asset_specification=asset.asset_specification,
             operation_type=AssetOperationLog.OperationType.DELETE,
             description=f"损坏资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
@@ -381,20 +387,21 @@ class AssetLifecycleMixin:
         recordcode: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """软删除遗失资产记录(事务包裹、逐条校验、审计日志)"""
         obj = LostAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
-        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
-        if user is not None and obj.asset_recordcode is not None:
-            AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
+        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
+        # 失败关闭;孤儿 FK → ASSET_NOT_FOUND 受控错误,不再 500;校验不过不落审计)
+        asset = _visible_asset_of(obj, user)
         obj.delete()
 
         AuditLogger.log_operation(
-            asset_code=obj.asset_recordcode.asset_code,  # type: ignore[union-attr]
-            asset_name=obj.asset_recordcode.asset_name,  # type: ignore[union-attr]
-            asset_specification=obj.asset_recordcode.asset_specification,  # type: ignore[union-attr]
+            asset_code=asset.asset_code,
+            asset_name=asset.asset_name,
+            asset_specification=asset.asset_specification,
             operation_type=AssetOperationLog.OperationType.DELETE,
             description=f"遗失资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
@@ -409,20 +416,21 @@ class AssetLifecycleMixin:
         recordcode: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """软删除找回资产记录(事务包裹、逐条校验、审计日志)"""
         obj = FoundAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
-        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(与 _run_lifecycle_transition 同口径)
-        if user is not None:
-            AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
+        # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
+        # 失败关闭;FoundAsset.asset_recordcode 非可空,None 分支恒不触发;校验不过不落审计)
+        asset = _visible_asset_of(obj, user)
         obj.delete()
 
         AuditLogger.log_operation(
-            asset_code=obj.asset_recordcode.asset_code,
-            asset_name=obj.asset_recordcode.asset_name,
-            asset_specification=obj.asset_recordcode.asset_specification,
+            asset_code=asset.asset_code,
+            asset_name=asset.asset_name,
+            asset_specification=asset.asset_specification,
             operation_type=AssetOperationLog.OperationType.DELETE,
             description=f"找回资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
@@ -440,29 +448,29 @@ class AssetLifecycleMixin:
         record_label: str,
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> Any:
         """更新生命周期事件记录(Broken/Lost/Found 通用, [M-RC-05])
 
         覆盖 update/partial_update 走 DRF 默认 serializer.save() 无审计的缺口:
         - select_for_update 防并发丢更新; is_deleted=False 过滤软删
-        - BEQ-02 行级隔离: 更新前校验关联资产在用户可见范围(与 delete_* 同口径)
+        - BEQ-02 行级隔离: 更新前校验关联资产在用户可见范围(DR-1 单源
+          _visible_asset_of,与 delete_* 同口径;失败关闭;孤儿 FK → ASSET_NOT_FOUND)
         - 审计直调 OperationLogService.log_operation(与 create 同款), 不用
           AuditLogger._safe_log(吞异常返回 False)——update 在事务内, 审计写失败
           必须随业务一起回滚, 否则正是 RC-05 要补的「更新已提交审计静默丢失」
         """
         obj = model.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)  # type: ignore[attr-defined]
 
-        # BEQ-02 行级隔离: 与 delete_* 同口径
-        if user is not None and obj.asset_recordcode is not None:
-            AssetSelector.ensure_asset_visible(obj.asset_recordcode, user)
+        # BEQ-02 行级隔离: 与 delete_* 同口径(DR-1 单源,失败关闭,校验不过不落审计)
+        asset = _visible_asset_of(obj, user)
 
         before_data = {field: getattr(obj, field) for field in update_data}
         for field, value in update_data.items():
             setattr(obj, field, value)
         obj.save(update_fields=[*update_data.keys(), "updated_at"])
 
-        asset = obj.asset_recordcode
         OperationLogService.log_operation(
             asset_code=asset.asset_code,
             operation_type=AssetOperationLog.OperationType.UPDATE,
@@ -483,7 +491,8 @@ class AssetLifecycleMixin:
         items: list[dict[str, Any]],
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """批量创建损坏资产记录"""
         from core.batch_mixins import BatchOperationMixin
@@ -510,7 +519,8 @@ class AssetLifecycleMixin:
         items: list[dict[str, Any]],
         operator_jobcode: str = "",
         operator_name: str = "",
-        user: Any | None = None,
+        *,
+        user: Any,
     ) -> dict[str, Any]:
         """批量创建遗失资产记录"""
         from core.batch_mixins import BatchOperationMixin

@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.serializers import Serializer
 
 from core.error_reporting import capture_exception_safe, exception_type
+from core.pii import mask_login_identifier
 from utils.response_utils import error_response, success_response
 
 
@@ -45,22 +46,34 @@ class LoggingMixin:
     使用 logging 模块而不是 print,便于生产环境日志管理。
     """
 
+    def _log_user_identifier(self) -> str:
+        """【BF-261 7-5】操作日志用户标识脱敏单源。
+
+        `self.request.user` 经 AuthUser.__str__ 返回明文 auth_username
+        （可为手机号，backends.py 三条件登录），落日志前掩码；
+        匿名/无 user 属性回退 "anonymous"（与 throttles 口径一致）。
+        """
+        user = getattr(self.request, "user", None)  # type: ignore[attr-defined]
+        if user is None or not getattr(user, "is_authenticated", False):
+            return "anonymous"
+        return mask_login_identifier(str(user))
+
     def perform_create(self, serializer: Serializer[Any]) -> None:
         """创建操作前记录日志"""
         action = f"创建 {serializer.Meta.model.__name__ if hasattr(serializer, 'Meta') and hasattr(serializer.Meta, 'model') else '资源'}"
-        logger.info(f"[操作日志] {action} - 用户: {self.request.user}")  # type: ignore[attr-defined]
+        logger.info(f"[操作日志] {action} - 用户: {self._log_user_identifier()}")
         super().perform_create(serializer)  # type: ignore[misc]
 
     def perform_update(self, serializer: Serializer[Any]) -> None:
         """更新操作前记录日志"""
         action = f"更新 {serializer.Meta.model.__name__ if hasattr(serializer, 'Meta') and hasattr(serializer.Meta, 'model') else '资源'}"
-        logger.info(f"[操作日志] {action} - 用户: {self.request.user}")  # type: ignore[attr-defined]
+        logger.info(f"[操作日志] {action} - 用户: {self._log_user_identifier()}")
         super().perform_update(serializer)  # type: ignore[misc]
 
     def perform_destroy(self, instance: Any) -> None:
         """删除操作前记录日志"""
         action = f"删除 {instance.__class__.__name__}"
-        logger.info(f"[操作日志] {action} - 用户: {self.request.user}")  # type: ignore[attr-defined]
+        logger.info(f"[操作日志] {action} - 用户: {self._log_user_identifier()}")
         super().perform_destroy(instance)  # type: ignore[misc]
 
 

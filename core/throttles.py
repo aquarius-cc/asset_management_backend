@@ -13,6 +13,7 @@ from typing import Any
 from django.core.cache import cache
 from rest_framework.throttling import AnonRateThrottle
 
+from core.pii import mask_login_identifier
 from core.request_context import RequestContextMiddleware
 
 
@@ -115,7 +116,9 @@ class LoginLockoutThrottle(AnonRateThrottle):
         fail_key = _fail_key(username, request)
         fail_count = cache.get(fail_key, 0)
         if fail_count >= self.LOCKOUT_THRESHOLD:
-            logger.warning(f"登录锁定: {username}@{ip} 已失败 {fail_count} 次,锁定中")
+            # 【BF-261 7-5】username 可为手机号（backends.py 三条件登录），日志前掩码；
+            # 缓存键 _fail_key 仍用原始 username（业务语义不变）
+            logger.warning(f"登录锁定: {mask_login_identifier(username)}@{ip} 已失败 {fail_count} 次,锁定中")
             return False
         return super().allow_request(request, view)
 
@@ -145,7 +148,8 @@ class LoginLockoutThrottle(AnonRateThrottle):
         # 滚动窗口: 每次失败刷新 15 分钟过期（复刻原 set 刷新 TTL 语义）
         cache.touch(fail_key, self.LOCKOUT_DURATION)
         if count >= self.LOCKOUT_THRESHOLD:
-            logger.warning(f"登录锁定触发: {username}@{ip} 连续失败 {count} 次,锁定 15 分钟")
+            # 【BF-261 7-5】同上：日志掩码，计数键不变
+            logger.warning(f"登录锁定触发: {mask_login_identifier(username)}@{ip} 连续失败 {count} 次,锁定 15 分钟")
 
     def record_success(self, request: Any, view: Any) -> None:
         """登录成功时调用(仅清当前 IP 桶,【M-48】不误删其他 IP 的失败计数)"""

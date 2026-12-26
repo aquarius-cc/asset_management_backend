@@ -32,6 +32,7 @@ _COMPONENT_NAME = re.compile(r"^#/components/schemas/(?P<name>.+)$")
 NON_ENVELOPE_OPERATIONS = frozenset(
     {
         "v1_assets_assets_export_retrieve",
+        "v1_assets_assets_qr_code_image_retrieve",  # BF-259：image/png 非 JSON 端点纳入名单（15→16）
         "v1_assets_broken_assets_export_retrieve",
         "v1_assets_contracts_export_retrieve",
         "v1_assets_damaged_assets_export_retrieve",

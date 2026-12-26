@@ -8,6 +8,7 @@
 from typing import Any
 
 from core.audit_failure import safe_audit_call
+from core.pii import mask_login_identifier
 
 
 class AuthAuditAdapter:
@@ -21,9 +22,9 @@ class AuthAuditAdapter:
             GenericAuditService.log_create,
             channel="generic_audit_dispatch",
             context="认证域-记录用户注册日志",
-            record_code=user.auth_username,
+            record_code=user.auth_username,  # 【BF-261】库内关联键不动（残余待拍板），仅 description 掩码
             app_label="authuser",
-            description=f"用户注册: {user.auth_username}",
+            description=f"用户注册: {mask_login_identifier(user.auth_username)}",
             after_data={
                 "auth_username": user.auth_username,
                 "email": user.email,
@@ -40,9 +41,9 @@ class AuthAuditAdapter:
             GenericAuditService.log_login,
             channel="generic_audit_dispatch",
             context="认证域-记录用户登录日志",
-            record_code=user.auth_username,
+            record_code=user.auth_username,  # 【BF-261】库内关联键不动（残余待拍板），仅 description 掩码
             app_label="authuser",
-            description=f"用户登录: {user.auth_username}",
+            description=f"用户登录: {mask_login_identifier(user.auth_username)}",
             after_data={"auth_username": user.auth_username},
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
@@ -59,7 +60,7 @@ class AuthAuditAdapter:
             record_code=username,
             app_label="authuser",
             operation_type="logout",
-            description=f"用户登出: {username}",
+            description=f"用户登出: {mask_login_identifier(username)}",
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
         )

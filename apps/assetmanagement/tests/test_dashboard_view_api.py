@@ -422,3 +422,51 @@ class TestParseIntParam:
         response = authenticated_client.get(url, {"limit": "abc"})
         assert response.status_code == status.HTTP_200_OK
         assert response.data["code"] == 0
+
+
+class TestDashboardSchemaDeclaredParameters:
+    """【BF-261 5-7】trend/expiring_assets 参数声明回归锚（基线直证）。
+
+    此前两端点 schema 零参数（api-schema-baseline.json:12017,12241），声明面失真。
+    【断言依据】drf-spectacular 的 @extend_schema 不在视图方法上挂可断言属性
+    （配置在装饰器闭包内，dir() 实读为空），故改以**生成态基线直证**——
+    api-schema-baseline.json 是 generate_api_field_reference.py --check 的真值源
+    （codesource.load_baseline 读该文件），本组断言其 trend/expiring_assets 的
+    parameters 键集，回退零参数声明即红（CT-4 绿侧锁定）。
+    """
+
+    @staticmethod
+    def _baseline_params(operation_id_fragment: str) -> set[str]:
+        import json
+        from pathlib import Path
+
+        baseline_path = Path(__file__).resolve().parents[3] / "api-schema-baseline.json"
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        found: set[str] = set()
+
+        def walk(node: object) -> None:
+            if isinstance(node, dict):
+                oid = str(node.get("operationId", ""))
+                if operation_id_fragment in oid:
+                    found.update(p["name"] for p in node.get("parameters", []) if isinstance(p, dict) and "name" in p)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(baseline)
+        return found
+
+    def test_trend_declares_date_range_and_days(self) -> None:
+        """trend 基线声明 start_date/end_date/days 三参数（与 _parse_trend_date_range 单源对齐）"""
+        assert self._baseline_params("v1_dashboard_trend") == {"start_date", "end_date", "days"}
+
+    def test_expiring_assets_declares_days(self) -> None:
+        """expiring_assets 基线声明 days 参数（与 _parse_int_param 调用点单源对齐）"""
+        assert self._baseline_params("v1_dashboard_expiring_assets") == {"days"}
+
+    def test_zero_param_endpoints_remain_undistorted(self) -> None:
+        """零参数端点（overview/type_distribution 等）仍无 parameters 键——防误注入"""
+        assert self._baseline_params("v1_dashboard_overview") == set()
+        assert self._baseline_params("v1_dashboard_type_distribution") == set()

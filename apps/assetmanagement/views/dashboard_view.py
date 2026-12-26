@@ -71,6 +71,54 @@ def _limit_parameter() -> OpenApiParameter:
     )
 
 
+def _days_parameter(default: int = 30, upper: int = 365) -> OpenApiParameter:
+    """天数类 action 共用的 days 查询参数声明（DR-1：单一构造点）。
+
+    【BF-261 5-7】参数集与 _parse_int_param 调用点单源对齐（default/upper 同值），
+    声明与运行时钳位口径一致，避免基线与运行时脱节。
+    """
+    return OpenApiParameter(
+        name="days",
+        type=OpenApiTypes.INT,
+        location=OpenApiParameter.QUERY,
+        required=False,
+        default=default,
+        description=f"天数窗口（默认 {default}，运行时上限 {upper}）",
+    )
+
+
+def _trend_date_parameters() -> list[OpenApiParameter]:
+    """trend 日期范围查询参数声明（DR-1：与 _parse_trend_date_range 单源对齐）。
+
+    【BF-261 5-7】start_date/end_date 与运行时解析口径一致：YYYY-MM-DD、
+    两端同时传入、跨度上限 MAX_TREND_SPAN_DAYS；缺席走 days 模式。
+    """
+    return [
+        OpenApiParameter(
+            name="start_date",
+            type=OpenApiTypes.DATE,
+            location=OpenApiParameter.QUERY,
+            required=False,
+            description=f"起始日期（YYYY-MM-DD，与 end_date 同时传入；跨度 ≤{MAX_TREND_SPAN_DAYS} 天）",
+        ),
+        OpenApiParameter(
+            name="end_date",
+            type=OpenApiTypes.DATE,
+            location=OpenApiParameter.QUERY,
+            required=False,
+            description=f"结束日期（YYYY-MM-DD，与 start_date 同时传入；跨度 ≤{MAX_TREND_SPAN_DAYS} 天）",
+        ),
+        OpenApiParameter(
+            name="days",
+            type=OpenApiTypes.INT,
+            location=OpenApiParameter.QUERY,
+            required=False,
+            default=30,
+            description="天数窗口（默认 30，运行时上限 365；start_date/end_date 缺席时生效）",
+        ),
+    ]
+
+
 def _parse_int_param(query_params: QueryDict, key: str, default: int, upper: int, lower: int = 1) -> int:
     """仪表盘 query 参数统一解析（M-28 / BF-140：同形 try/except 去重，DR-1）。
 
@@ -133,6 +181,10 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
         result = DashboardSelector.get_recent_recycle_assets(request.user, limit=limit)
         return success_response(data=result)
 
+    @extend_schema(
+        filters=False,  # BF-261 5-7：手工消费键不经 FilterSet，显式声明防基线零参数失真
+        parameters=_trend_date_parameters(),
+    )
     @action(detail=False, methods=["get"])
     def trend(self, request: Any) -> Response:
         # BF-247 发现 2-1/2-2:原实现单边传参静默回退 days(:103),收口为显式 400 校验
@@ -160,6 +212,10 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
         result = DashboardSelector.get_type_distribution(request.user)
         return success_response(data=result)
 
+    @extend_schema(
+        filters=False,  # BF-261 5-7：days 手工消费键不经 FilterSet，显式声明防基线零参数失真
+        parameters=[_days_parameter()],
+    )
     @action(detail=False, methods=["get"], url_path="expiring_assets")
     def expiring_assets(self, request: Any) -> Response:
         days = _parse_int_param(request.query_params, "days", 30, 365)

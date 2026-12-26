@@ -12018,6 +12018,17 @@
             "get": {
                 "operationId": "v1_dashboard_expiring_assets_retrieve",
                 "description": "自动记录操作的 Mixin\n\n在执行创建、更新、删除操作时自动记录日志信息,便于调试和追踪。\n使用 logging 模块而不是 print,便于生产环境日志管理。",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "days",
+                        "schema": {
+                            "type": "integer",
+                            "default": 30
+                        },
+                        "description": "天数窗口（默认 30，运行时上限 365）"
+                    }
+                ],
                 "tags": [
                     "v1"
                 ],
@@ -12242,6 +12253,35 @@
             "get": {
                 "operationId": "v1_dashboard_trend_retrieve",
                 "description": "自动记录操作的 Mixin\n\n在执行创建、更新、删除操作时自动记录日志信息,便于调试和追踪。\n使用 logging 模块而不是 print,便于生产环境日志管理。",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "days",
+                        "schema": {
+                            "type": "integer",
+                            "default": 30
+                        },
+                        "description": "天数窗口（默认 30，运行时上限 365；start_date/end_date 缺席时生效）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "end_date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "description": "结束日期（YYYY-MM-DD，与 start_date 同时传入；跨度 ≤366 天）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "start_date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "description": "起始日期（YYYY-MM-DD，与 end_date 同时传入；跨度 ≤366 天）"
+                    }
+                ],
                 "tags": [
                     "v1"
                 ],

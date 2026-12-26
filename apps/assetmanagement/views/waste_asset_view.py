@@ -31,10 +31,11 @@ from apps.assetmanagement.serializers import (
 )
 from apps.assetmanagement.services import WasteAssetService
 from core.batch_mixins import BatchDeleteViewMixin
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsAssetAdminOrAbove, request_method, resolve_viewset_permissions
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -60,13 +61,18 @@ WasteAssetStatisticsDataSchema = inline_serializer(
 class WasteAssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    FilteredExportMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
     LoggingMixin,
     ResponseWrapperMixin,
     viewsets.ModelViewSet[WasteAsset],
 ):
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    schema = ForceFilterDiscoverySchema()
+
     serializer_class = WasteAssetSerializer
     pagination_class = CustomPageNumberPagination
     lookup_field = "asset_recordcode__asset_code"

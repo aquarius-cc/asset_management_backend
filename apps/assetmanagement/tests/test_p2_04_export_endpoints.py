@@ -15,6 +15,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from openpyxl import load_workbook
+from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.assetmanagement.models import DamagedAsset, HardDiskSN
@@ -122,8 +123,14 @@ class TestDamagedExportPendingOnly:
             approval_status="approved",
             approver=employee,
         )
+        # BF-262: 统一 opt-in 后 get_export_queryset 走 filter_queryset（依赖 filter_backends
+        # 与 self.request.query_params），故须真实 Request——补属性 stub 会掩盖
+        # OrderingFilter/SearchFilter 的真实取参行为（校准项 2）。
         viewset = DamagedAssetViewSet()
-        viewset.request = type("R", (), {"user": _make_user("exp-dmg-admin", EmployeeRole.SYSTEM_ADMIN)})()
+        viewset.action = "export_excel"
+        factory_request = APIRequestFactory().get("/api/v1/damaged-assets/export/")
+        force_authenticate(factory_request, user=_make_user("exp-dmg-admin", EmployeeRole.SYSTEM_ADMIN))
+        viewset.request = Request(factory_request)
         qs = viewset.get_export_queryset()
         statuses = set(qs.values_list("approval_status", flat=True))
         assert statuses == {"pending"}

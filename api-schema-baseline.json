@@ -1925,6 +1925,46 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "asset_current_status",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "32fce4769e9ee169",
+                            "title": "资产当前状态",
+                            "enum": [
+                                "broken",
+                                "damaged",
+                                "in_store",
+                                "in_use",
+                                "lost",
+                                "recycled_pending",
+                                "repairing",
+                                "scrapped"
+                            ]
+                        },
+                        "description": "资产状态:在库/已回收待发放/在用/已损坏/维修中/已遗失/待报废/已报废\n\n* `in_store` - 在库\n* `in_use` - 在用\n* `recycled_pending` - 已回收待发放\n* `broken` - 已损坏\n* `repairing` - 维修中\n* `lost` - 已遗失\n* `damaged` - 待报废\n* `scrapped` - 已报废"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_storage_recordcode",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_type_recordcode",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -1938,6 +1978,15 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -2849,6 +2898,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -3709,6 +3776,43 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "contract_status",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "0d76f2446cd728e0",
+                            "title": "合同状态",
+                            "enum": [
+                                "final_check",
+                                "initial_check",
+                                "project_finished",
+                                "project_settlement",
+                                "purchase_finished",
+                                "purchasing",
+                                "receive_check",
+                                "settlement_done"
+                            ]
+                        },
+                        "description": "合同状态:供货中/供货完成/到货验收/初步验收/结算中/结算完成/最终验收/项目结束\n\n* `purchasing` - 供货中\n* `purchase_finished` - 供货完成\n* `receive_check` - 到货验收\n* `initial_check` - 初步验收\n* `project_settlement` - 结算中\n* `settlement_done` - 结算完成\n* `final_check` - 最终验收\n* `project_finished` - 项目结束"
+                    },
+                    {
+                        "in": "query",
+                        "name": "contract_type",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "9e49213b738d0c80",
+                            "nullable": true,
+                            "title": "合同类型",
+                            "enum": [
+                                "direct_procurement",
+                                "information_construction",
+                                "service",
+                                "tender_procurement"
+                            ]
+                        },
+                        "description": "合同类型:招标采购/服务/信息化建设/直接采购\n\n* `tender_procurement` - 招标采购合同\n* `service` - 服务合同\n* `information_construction` - 信息化建设合同\n* `direct_procurement` - 直接采购合同"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -3722,6 +3826,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -4647,6 +4769,21 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "approval_status",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "9f77bc851f0261f6",
+                            "title": "报废审批状态",
+                            "enum": [
+                                "approved",
+                                "pending",
+                                "rejected"
+                            ]
+                        },
+                        "description": "审批状态:待审批/已批准/已拒绝\n\n* `pending` - 待审批\n* `approved` - 已批准\n* `rejected` - 已拒绝"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -4660,6 +4797,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -5225,6 +5380,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -6044,6 +6217,49 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "asset_recordcode",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
+                        "name": "harddisk_status",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "8351aa587d5945a1",
+                            "title": "硬盘状态",
+                            "enum": [
+                                "active",
+                                "damaged",
+                                "lost",
+                                "repair",
+                                "scrap"
+                            ]
+                        },
+                        "description": "硬盘状态:正常/维修/报废/丢失/损坏\n\n* `active` - 正常\n* `repair` - 维修\n* `scrap` - 报废\n* `lost` - 丢失\n* `damaged` - 损坏"
+                    },
+                    {
+                        "in": "query",
+                        "name": "harddisk_type",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "210000290735758d",
+                            "title": "硬盘类型",
+                            "enum": [
+                                "HDD",
+                                "NVMe",
+                                "Other",
+                                "SSD"
+                            ]
+                        },
+                        "description": "硬盘类型:HDD/SSD/NVMe/Other\n\n* `HDD` - HDD\n* `SSD` - SSD\n* `NVMe` - NVMe\n* `Other` - 其他"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -6057,6 +6273,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -6702,6 +6936,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -7901,6 +8153,40 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "outasset_type",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "37f32e5c8f417e22",
+                            "nullable": true,
+                            "title": "出库类型",
+                            "enum": [
+                                "borrow",
+                                "receive",
+                                "reissue"
+                            ]
+                        },
+                        "description": "出库类型:领用/借用\n\n* `receive` - 领用\n* `borrow` - 借用\n* `reissue` - 重新发放"
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -8930,6 +9216,16 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "asset_recordcode",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -8943,6 +9239,44 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "in": "query",
+                        "name": "operator_employee",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "outasset_recordcode",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -9458,6 +9792,24 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [
@@ -10626,6 +10978,32 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "waste_asset_date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        }
                     }
                 ],
                 "tags": [
@@ -13203,6 +13581,31 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "approval_status",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "9f77bc851f0261f6",
+                            "title": "审批状态",
+                            "enum": [
+                                "approved",
+                                "pending",
+                                "rejected"
+                            ]
+                        },
+                        "description": "审批的当前状态:待审批/已批准/已拒绝\n\n* `pending` - 待审批\n* `approved` - 已批准\n* `rejected` - 已拒绝"
+                    },
+                    {
+                        "in": "query",
+                        "name": "discovery_person",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
                         "name": "limit",
                         "schema": {
                             "type": "integer"
@@ -13216,6 +13619,49 @@
                             "type": "integer"
                         },
                         "description": "跳过前 N 条(缺省为全量)"
+                    },
+                    {
+                        "name": "ordering",
+                        "required": false,
+                        "in": "query",
+                        "description": "用于排序结果的字段。",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "related_asset",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "title": "记录编码"
+                        },
+                        "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
+                        "name": "scenario_type",
+                        "schema": {
+                            "type": "string",
+                            "x-spec-enum-id": "81d0640e0cccdb00",
+                            "title": "场景类型",
+                            "enum": [
+                                "s1_no_record",
+                                "s2_no_outasset",
+                                "s3_status_mismatch"
+                            ]
+                        },
+                        "description": "不在账资产的具体场景:S1实物有系统无/S2系统有无出库/S3状态异常\n\n* `s1_no_record` - 实物有系统无\n* `s2_no_outasset` - 系统有无出库\n* `s3_status_mismatch` - 状态异常"
+                    },
+                    {
+                        "name": "search",
+                        "required": false,
+                        "in": "query",
+                        "description": "搜索关键词。",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "tags": [

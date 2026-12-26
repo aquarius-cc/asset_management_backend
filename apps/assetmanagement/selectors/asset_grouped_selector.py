@@ -317,6 +317,26 @@ class AssetGroupedSelector:
         return total, rows
 
     @staticmethod
+    def build_filtered_queryset(*, filters: dict[str, Any], base: QuerySet[Asset]) -> QuerySet[Asset]:
+        """在**已含行级隔离**的基集上叠加 `SUMMARY_FILTER_PATHS` 全部筛选（BF-262 导出专用）
+
+        与 `_scoped_queryset` 的区别：后者的 `base` 是**未施权**的全集（`Asset.objects.all()`
+        或带预加载的未过滤集），故须在此施加 `apply_user_scope`；本方法的 `base` 由调用方
+        （`AssetViewSet._export_base_queryset`）传入**已施权且已含 keyword 过滤**的基集，
+        故**只叠加筛选、不重复施权**——重复 `apply_user_scope` 虽因 `.filter()` 叠加而
+        语义幂等（asset_selector.py:157-162），但会产生冗余 SQL 且模糊「行级隔离只施加
+        一次」的不变量表述（B12）。故本方法刻意**不接收 `user`**，签名即契约。
+
+        `filters` 须为**已归一化**的 Python 类型（唯一入口 `parse_grouped_filters`），
+        过滤链复用 `_apply_summary_filters`（DR-3），不另写字段映射表。
+
+        导出行集恒为 `base` 的子集（只收窄不放大），故「导出 == 当前筛选后可见集」
+        在分组模式下严格成立；平铺模式因 base 仅含 3 键而导出多消费 6 键，属有意
+        超集口径（BF-262 §四-2）。
+        """
+        return _apply_summary_filters(base, filters)
+
+    @staticmethod
     def build_children_queryset(*, user: Any, group_key: str, filters: dict[str, Any] | None = None) -> QuerySet[Asset]:
         """返回指定组的**未切片**明细资产 QuerySet，交给 DRF 分页器做 count + LIMIT/OFFSET
 

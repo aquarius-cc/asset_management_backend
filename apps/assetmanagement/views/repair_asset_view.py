@@ -32,10 +32,11 @@ from apps.assetmanagement.serializers import (
 from apps.assetmanagement.services.asset_lifecycle_mixin import AssetLifecycleMixin
 from apps.assetmanagement.services.repair_asset_service import RepairAssetService
 from core.batch_mixins import BatchDeleteViewMixin
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsAssetAdminOrAbove, request_method, resolve_viewset_permissions
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -106,13 +107,18 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 class RepairAssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    FilteredExportMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
     LoggingMixin,
     ResponseWrapperMixin,
     viewsets.ModelViewSet[RepairAsset],
 ):
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    schema = ForceFilterDiscoverySchema()
+
     # RepairAssetSelector.get_repair_assets_for_list() 不需要 RBAC,可用作类属性
     pagination_class = CustomPageNumberPagination
     lookup_field = "recordcode"

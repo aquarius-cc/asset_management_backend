@@ -14,6 +14,7 @@
 层面补齐。
 """
 
+from .filtered_mixin import FilteredExportMixin
 from .mixin import ExportExcelMixin
 from .schema import EXPORT_PAGINATION_PARAMETERS, XLSX_EXPORT_RESPONSES
 from .streaming import (
@@ -53,6 +54,7 @@ __all__ = [
     "ExportExcelMixin",
     "ExportPaginationError",
     "ExportTooLargeError",
+    "FilteredExportMixin",
     "MissingColumnsError",
     "StreamingExcelResponse",
     "apply_column_widths",

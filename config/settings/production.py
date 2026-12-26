@@ -141,6 +141,19 @@ CACHES = {
     }
 }
 
+# ==================== /metrics/ Bearer 鉴权(BF-262/P1-6): 生产 fail-closed ====================
+# docker-compose.prod.yml 已以 ${METRICS_TOKEN:?} 在编排层拒绝缺 token 启动,
+# check_deploy_invariants.py 规则③亦把该形态纳入 CI 断言。本断言把同一既有约束
+# 补到 settings 层——**层间缺口收口, 非新增红线**: 绕过 compose 直接启动(daphne/
+# manage.py/runserver)时, 空 token 不再让 /metrics/ 匿名放行 QPS/延迟/5xx/审计写入
+# 失败/通知死信指标(BF-190 登记口径)。
+# 【禁区】core/metrics.py 的空值放行与 base.py 的 default="" 是 P3-10 已登记设计
+# (开发/测试环境兼容 Prometheus 内部抓取), 被 check_deploy_invariants 规则③与
+# core/tests/test_metrics_auth.py 锁死——本断言**只在 production 层**收紧, 不动二者。
+METRICS_TOKEN = os.getenv("METRICS_TOKEN", "")
+if not METRICS_TOKEN:
+    raise ImproperlyConfigured("METRICS_TOKEN environment variable is required in production")
+
 # ==================== Sentry 错误追踪(B-观测性) ====================
 # 仅生产环境、通过 SENTRY_DSN 启用; 未设置时零侵入跳过
 SENTRY_DSN = os.getenv("SENTRY_DSN")

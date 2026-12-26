@@ -22,10 +22,11 @@ from apps.assetmanagement.models import Asset
 from apps.assetmanagement.selectors.asset_selector import AssetSelector
 from apps.assetmanagement.services.asset_lifecycle_mixin import AssetLifecycleMixin
 from core.batch_mixins import BatchDeleteViewMixin
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsAssetAdminOrAbove, request_method, resolve_viewset_permissions
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -35,7 +36,7 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 class AssetLifecycleViewSetBase(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    FilteredExportMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
     LoggingMixin,
@@ -56,6 +57,14 @@ class AssetLifecycleViewSetBase(  # type: ignore[misc]
         ordering_field               - 业务时间字段(broken_date/lost_date/found_date)
         search_fields_extra          - 额外搜索字段元组
     """
+
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend
+    # (search_fields/ordering_fields 为 property, drf-spectacular 照常解析)。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    # 【位置约束】必须在类 docstring **之后**——插在 docstring 前会使 docstring
+    # 失去文档位, spectacular 退取相邻注释作描述, 污染子类端点 description(实测)。
+    schema = ForceFilterDiscoverySchema()
 
     # 子类差异点以类属性注入, 新增子类时须逐项核对上方 docstring 声明清单
     model = None

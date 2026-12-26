@@ -44,7 +44,7 @@ from apps.unregisteredasset.serializers import (
 from apps.unregisteredasset.services import UnregisteredAssetService
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
 from core.constants import MAX_BATCH_SIZE
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import (
@@ -56,6 +56,7 @@ from core.permissions import (
     request_method,
     resolve_viewset_permissions,
 )
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -76,7 +77,7 @@ _ACTION_PERMISSION_OVERRIDES: dict[str, type[BasePermission]] = {
 
 
 class UnregisteredAssetViewSet(  # type: ignore[misc]
-    ExportExcelMixin, BatchDeleteViewMixin, LoggingMixin, ResponseWrapperMixin, ModelViewSet[UnregisteredAsset]
+    FilteredExportMixin, BatchDeleteViewMixin, LoggingMixin, ResponseWrapperMixin, ModelViewSet[UnregisteredAsset]
 ):
     """
     未登记资产视图集
@@ -98,6 +99,13 @@ class UnregisteredAssetViewSet(  # type: ignore[misc]
     - update: UnregisteredAssetUpdateSerializer
     - approve: UnregisteredAssetApproveSerializer
     """
+
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    # 【位置约束】必须在类 docstring **之后**——插在 docstring 前会使 docstring
+    # 失去文档位, spectacular 退取相邻注释作描述(实测污染 retrieve 端点 description)。
+    schema = ForceFilterDiscoverySchema()
 
     # 【MA-12 同类闸门】真实取行唯一入口为 get_queryset() →
     # UnregisteredAssetSelector.get_queryset_for_user（行级隔离 B12）。类属性置

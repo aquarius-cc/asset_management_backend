@@ -28,7 +28,7 @@ _declared_fields 永不被改动——故本 helper 的 pop 只影响当前响�
 
 from typing import Any
 
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.permissions import can_view_asset_purchase_price
 
 
@@ -118,29 +118,38 @@ def strip_nested_purchase_price(parent_instance: Any, nested_field_name: str) ->
         nested_fields.pop(field_name, None)
 
 
-class PurchasePriceExportColumnMixin(ExportExcelMixin):
+class PurchasePriceExportColumnMixin(FilteredExportMixin):
     """导出列按采购单价可见性过滤（BF-237 口径①，AssetViewSet 专用）。
+
+    【BF-262 基类切换】本类基类由 ``ExportExcelMixin`` 改为 ``FilteredExportMixin``
+    （后者继承前者，故 ``export_excel`` action / ``get_export_columns`` 钩子 /
+    ``export_columns`` 类属性全部原样可用）。切换动机：Asset 导出须按规格 09 §2.1
+    消费「当前筛选条件下」的行集，而 ``ExportExcelMixin`` 默认不跑 ``filter_queryset``。
+    本 Mixin **只**负责列过滤，取行口径的差异由 AssetViewSet 覆写
+    ``_export_base_queryset()`` 承载（BF-262 §三案 (b)）。
 
     【为何独立成 Mixin 而非内联覆写】导出列直读模型字段（asset_purchase_price），
     不走序列化器，故只改序列化器会被导出 bypass。本 Mixin 覆写父类
     ``ExportExcelMixin.get_export_columns(request)`` 钩子，与 audit_log_views.py:245-249
     的 ip_address 动态剔列同口径。
 
-    【显式继承 ExportExcelMixin】① 语义准确——本类就是该 Mixin 的列过滤扩展；
+    【显式继承 FilteredExportMixin】① 语义准确——本类是导出 Mixin 链上的列过滤扩展
+    （BF-262 起链条为 FilteredExportMixin → ExportExcelMixin，本类挂在顶端）；
     ② mypy 需要显式基类才能为 ``super().get_export_columns`` 提供类型依据
     （无基类时报 "get_export_columns undefined in superclass"）；③ AssetViewSet
-    继承链只列本类、不再重复列 ExportExcelMixin，MRO 无冗余。
+    继承链只列本类、不再重复列 FilteredExportMixin / ExportExcelMixin，MRO 无冗余。
 
     【必须覆盖 auditor】core/permissions.py 的 _EXPORT_EXCEL_ROLES 含 auditor，
     CanExportExcel 允许其导出资产——只按 regular_user 过滤仍泄漏。
 
     【类级声明不动】export_columns 类属性保持不变：
     core/tests/test_export_columns_contract.py:32 读类属性做字段可解析护栏，
-    过滤只发生在运行时。未覆写本 Mixin 的其余 12 个导出端点行为逐字节不变
-    （ExportExcelMixin.get_export_columns 默认返回类属性且不解引用 request）。
+    过滤只发生在运行时。BF-262 后其余 11 个非 Asset 裸导出端点经各自混入
+    FilteredExportMixin 接入筛选，本 Mixin 的列过滤职责与 BF-237 门控不变
+    （get_export_columns 默认返回类属性且不解引用 request）。
 
-    【落位 core 而非 apps】AssetViewSet 所在文件已近 DR-5 500 行红线（BR-6 台账
-    当前零豁免，新增回潮判红），故过滤逻辑外置到本模块，ViewSet 仅继承一行。
+    【落位 core 而非 apps】AssetViewSet 所在文件已近 DR-5 500 行红线（BR-6 实测
+    442/500），故过滤逻辑外置到本模块，ViewSet 仅继承一行。
     """
 
     def get_export_columns(self, request: Any) -> list[dict[str, Any]]:

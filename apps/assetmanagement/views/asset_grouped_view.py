@@ -25,10 +25,8 @@ from rest_framework.response import Response
 
 from apps.assetmanagement.models import Asset
 from apps.assetmanagement.selectors.asset_grouped_selector import AssetGroupedSelector
-from apps.assetmanagement.serializers.asset_grouped_serializers import (
-    AssetGroupQuerySerializer,
-    AssetGroupSummarySerializer,
-)
+from apps.assetmanagement.serializers.asset_grouped_serializers import AssetGroupSummarySerializer
+from apps.assetmanagement.views._grouped_filters import parse_grouped_filters
 from core.mixins import PaginateAndRespondMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsAssetAdminOrAbove, request_method, resolve_viewset_permissions
@@ -111,14 +109,11 @@ SUMMARY_FILTER_PARAMETERS: list[OpenApiParameter] = [
 def _parse_filters(request: Request) -> dict[str, Any]:
     """query 参数 -> Selector 层 filters
 
-    形状与取值合法性交给 `AssetGroupQuerySerializer`，实际过滤统一在 Selector 层（DR-3）。
-    空串视为未传（与既有 `_apply_summary_filters` 的口径一致）；
-    `page` / `page_size` 等未声明参数被序列化器忽略，交由分页器处理。
+    【BF-262】实现已提为 `_grouped_filters.parse_grouped_filters` 单源（DR-1）——
+    Asset 导出端点的 `_export_base_queryset` 复用同一归一化入口，本函数仅保留
+    转发以维持既有调用点与测试锚不变。
     """
-    payload = {key: value for key, value in request.query_params.items() if value != ""}
-    serializer = AssetGroupQuerySerializer(data=payload)
-    serializer.is_valid(raise_exception=True)
-    return dict(serializer.validated_data)
+    return parse_grouped_filters(request)
 
 
 class AssetGroupedViewSet(PaginateAndRespondMixin, viewsets.GenericViewSet):  # type: ignore[type-arg]

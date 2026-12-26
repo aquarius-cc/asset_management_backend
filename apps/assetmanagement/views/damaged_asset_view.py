@@ -29,10 +29,11 @@ from apps.assetmanagement.serializers import (
 )
 from apps.assetmanagement.services import DamagedAssetService
 from core.batch_mixins import BatchDeleteViewMixin
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsDeptManagerOrAbove, request_method, resolve_viewset_permissions
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -42,13 +43,19 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 class DamagedAssetViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    FilteredExportMixin,
     PaginateAndRespondMixin,
     BatchDeleteViewMixin,
     LoggingMixin,
     ResponseWrapperMixin,
     viewsets.ModelViewSet[DamagedAsset],
 ):
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend
+    # (approval_status / search / ordering)。机制与边界见 core/schema.py;
+    # 名单是 **action 方法名**(OS-2)。
+    schema = ForceFilterDiscoverySchema()
+
     # DR-3: 类属性使用 Selector(无 RBAC),实际查询由 get_queryset 覆盖
     serializer_class = DamagedAssetSerializer
     pagination_class = CustomPageNumberPagination
@@ -98,14 +105,22 @@ class DamagedAssetViewSet(  # type: ignore[misc]
         # RBAC 行级数据隔离(所有动作统一限权)
         return DamagedAssetSelector.get_queryset_for_user(self.request.user).with_asset_details()  # type: ignore[attr-defined]
 
-    def get_export_queryset(self) -> Any:
-        """P2-04: 导出恒为待审批行,与页面语义对齐。
+    def _export_base_queryset(self) -> Any:
+        """P2-04 + BF-262: 导出基集恒为待审批行，筛选叠加于其上（pending 最内层）。
 
-        页面 getList(DamagedAssetDetails.vue:189)与 performSearch(:251)
-        均强制 approval_status='pending',且无审批状态筛选 UI;
-        ExportExcelMixin 默认不吃 filterset,若沿用 get_queryset() 会把
-        approved/rejected 行泄进「待报废」导出文件。故写死 pending。
-        将来若页面加审批状态筛选,再升级为读取 query_params。
+        页面 getList(DamagedAssetDetails.vue:189) 与 performSearch(:251-263) 均强制
+        ``approval_status='pending'``，故页面「当前筛选结果」= pending ∧ search(keyword)。
+        BF-262 统一 opt-in 后：``FilteredExportMixin.get_export_queryset`` 在本基集之上
+        叠加 ``filter_queryset``（approval_status / search / ordering），故导出行集 ==
+        页面当前筛选结果。
+
+        【不变量】``apply_pending_approval_filter`` 必须在**最内层**（本方法内），
+        否则 approved/rejected 行会泄进「待报废」导出（P2-04 回归）；结构由
+        test_p2_04_export_endpoints.py 锁定。
+
+        【fail-closed 语义】手动传 ``?approval_status=approved`` 时，外层 DjangoFilterBackend
+        与内层 pending 收窄取交集得**空集**（不泄数据）——这是有意的 fail-closed，
+        而非缺陷：页面无审批状态筛选 UI，该参数只可能来自手工构造请求。
         """
         return DamagedAssetSelector.apply_pending_approval_filter(self.get_queryset())
 

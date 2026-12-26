@@ -17,9 +17,10 @@ from apps.assetmanagement.serializers import (
     HardDiskSNSerializer,
 )
 from apps.assetmanagement.services import HardDiskSNService
-from core.excel_export import ExportExcelMixin
+from core.excel_export import FilteredExportMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
 from core.permissions import IsAssetAdminOrAbove, request_method, resolve_viewset_permissions
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -29,12 +30,17 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
 class HardDiskSNViewSet(  # type: ignore[misc]
     RecordcodeLookupMixin,
     AdminWritePermissionMixin,
-    ExportExcelMixin,
+    FilteredExportMixin,
     PaginateAndRespondMixin,
     LoggingMixin,
     ResponseWrapperMixin,
     viewsets.ModelViewSet[HardDiskSN],
 ):
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 三 backend。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    schema = ForceFilterDiscoverySchema()
+
     serializer_class = HardDiskSNSerializer
     # P2-04: 挂 ExportExcelMixin,导出经 resolve_viewset_permissions -> CanExportExcel
     export_columns = [

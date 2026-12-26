@@ -21,6 +21,9 @@ REQUIRED_ENV = {
     "DB_PASSWORD": "test_password_123",
     "REDIS_URL": "redis://:test-redis-password@localhost:6379/0",
     "REDIS_CACHE_URL": "redis://:test-redis-password@localhost:6379/1",
+    # [BF-262/P1-6] /metrics/ Bearer 鉴权 fail-closed（production 层收紧；
+    # base.py default="" 与 core/metrics.py 空值放行为 P3-10 已登记设计，不动）
+    "METRICS_TOKEN": "test-metrics-token-for-smoke-test-32chars!",
 }
 
 
@@ -187,3 +190,64 @@ class TestRedisCacheSettings:
             monkeypatch.setenv("REDIS_CACHE_URL", REQUIRED_ENV["REDIS_CACHE_URL"])
             importlib.reload(production)
             assert production.CACHES["default"]["BACKEND"] == "django.core.cache.backends.redis.RedisCache"
+
+
+class TestMetricsTokenFailClosed:
+    """[BF-262/P1-6] 生产 /metrics/ Bearer 鉴权 fail-closed(层间缺口收口)。
+
+    docker-compose.prod.yml 已以 ${METRICS_TOKEN:?} 在编排层拒绝缺 token 启动,
+    check_deploy_invariants.py 规则③亦纳入 CI 断言。本组锚把同一既有约束补到
+    settings 层——绕过 compose 直接启动时, 空 token 不再让 /metrics/ 匿名放行。
+
+    【禁区】core/metrics.py 空值放行与 base.py default="" 是 P3-10 已登记设计
+    (开发/测试环境兼容 Prometheus 内部抓取), 被规则③与 test_metrics_auth.py
+    锁死——本组锚只验 production 层收紧, 不动二者。
+    """
+
+    def test_metrics_token_set(self):
+        """合法 env 下 METRICS_TOKEN 已注入(非空)"""
+        from config.settings import production
+
+        assert production.METRICS_TOKEN == REQUIRED_ENV["METRICS_TOKEN"]
+
+    def test_missing_metrics_token_raises(self, monkeypatch):
+        """负向锚: METRICS_TOKEN 缺失 → importlib.reload(production) 抛 ImproperlyConfigured。
+
+        finally 恢复 env 并再 reload 复位模块状态(防 reload 后模块态未复位的暗坑
+        污染后续用例)——与 test_missing_redis_cache_url_raises 同型。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        monkeypatch.delenv("METRICS_TOKEN", raising=False)
+        try:
+            with pytest.raises(ImproperlyConfigured, match="METRICS_TOKEN"):
+                importlib.reload(production)
+        finally:
+            monkeypatch.setenv("METRICS_TOKEN", REQUIRED_ENV["METRICS_TOKEN"])
+            importlib.reload(production)
+            assert production.METRICS_TOKEN == REQUIRED_ENV["METRICS_TOKEN"]
+
+    def test_empty_metrics_token_raises(self, monkeypatch):
+        """负向锚: METRICS_TOKEN 为空串(显式设空)同样拒绝启动。
+
+        os.getenv("METRICS_TOKEN", "") 对「未设」与「设空」同返回空串, 二者
+        都须 fail-closed——compose 的 :? 亦拦空串, 口径对齐。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        monkeypatch.setenv("METRICS_TOKEN", "")
+        try:
+            with pytest.raises(ImproperlyConfigured, match="METRICS_TOKEN"):
+                importlib.reload(production)
+        finally:
+            monkeypatch.setenv("METRICS_TOKEN", REQUIRED_ENV["METRICS_TOKEN"])
+            importlib.reload(production)
+            assert production.METRICS_TOKEN == REQUIRED_ENV["METRICS_TOKEN"]

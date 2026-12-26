@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from apps.assetmanagement.models import Asset
 from apps.assetmanagement.schemas.asset_action_schemas import ASSET_LIST_KEYWORD_PARAMETER
 from apps.assetmanagement.selectors import AssetSelector
+from apps.assetmanagement.selectors.asset_grouped_selector import AssetGroupedSelector
 from apps.assetmanagement.serializers import (
     AssetBatchCreateSerializer,
     AssetBatchDeleteSerializer,
@@ -31,6 +32,7 @@ from apps.assetmanagement.serializers import (
     RepairAssetDetailSerializer,
 )
 from apps.assetmanagement.services import AssetService, RepairAssetService
+from apps.assetmanagement.views._grouped_filters import parse_grouped_filters
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
 from core.field_visibility import PurchasePriceExportColumnMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
@@ -42,6 +44,7 @@ from core.permissions import (
     request_method,
     resolve_viewset_permissions,
 )
+from core.schema import ForceFilterDiscoverySchema
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
@@ -66,6 +69,11 @@ class AssetViewSet(  # type: ignore[misc]
     ResponseWrapperMixin,
     viewsets.ModelViewSet[Asset],
 ):
+    # BF-262: 导出 200 响应为 xlsx 二进制(非 list), spectacular 的 _is_list_view()
+    # 启发式会关闭筛选参数发现; 运行时确实消费 filter_backends 与分组 10 键。
+    # 机制与边界见 core/schema.py; 名单是 **action 方法名**(OS-2)。
+    schema = ForceFilterDiscoverySchema()
+
     pagination_class = CustomPageNumberPagination
     lookup_field = "recordcode"
     admin_actions = [
@@ -145,6 +153,36 @@ class AssetViewSet(  # type: ignore[misc]
             # [B-28/M-06] 关键词过滤统一走 Selector 唯一实现（View 层不再手写 ORM 过滤链）
             qs = AssetSelector.apply_keyword_filter(qs, keyword)
         return qs
+
+    def _export_base_queryset(self) -> QuerySet[Asset]:
+        """导出基集 = 列表行集（含 RBAC 与 keyword）∩ 分组 10 键筛选（BF-262 案 (b）
+
+        【为何叠加而非替换】``get_queryset()`` 已含行级隔离（B12）与 ``keyword``
+        宽口径过滤，故在其之上叠加分组筛选键，导出行集必为列表可见集的**子集**
+        （只收窄不放大）。``filter_queryset`` 由 ``FilteredExportMixin`` 统一施加
+        （3 个 ``filterset_fields`` 键与 ``ordering`` 同字段路径幂等叠加）。
+
+        【键集口径】``SUMMARY_FILTER_PATHS`` 全集 10 键（4 精确含 contract_code +
+        asset_type_category + 5 模糊），**非** 9 键 ``PASS_THROUGH_FILTER_PATHS``
+        子集——分组模式前端经 ``toGroupedFilters`` 可携带 ``contract_code``，而导出
+        是资产全列表口径（R-1 只约束组内明细端点）。平铺列表模式仅消费 3 键，故导出
+        可消费键集为其超集，属有意口径（规格 09 §2.1 未区分列表模式），登记于
+        BF-262 §四-2 残余观察项。
+
+        【归一化单源】经 ``parse_grouped_filters``（``_grouped_filters.py``，DR-1）
+        把查询串字面量转为已归一化 bool/str——``_apply_summary_filters`` 拒绝字面量
+        直传（asset_grouped_selector.py:161-163），违规 ``no_contract`` 抛 TypeError
+        而非静默多返回数据。过滤链复用 Selector 私有实现（DR-3），**不**另写字段
+        映射表（FIELD_NAME_MAPPING 是全项目唯一模糊映射，:63-67 自警）。
+
+        【schema 离线导出】``swagger_fake_view`` 下 ``get_queryset()`` 返回 none()，
+        叠加任何筛选仍为空集，不影响 spectacular 解析。
+        """
+        base = self.get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return base
+        filters = parse_grouped_filters(self.request)
+        return AssetGroupedSelector.build_filtered_queryset(filters=filters, base=base)
 
     def _scoped(self, queryset: QuerySet[Asset]) -> QuerySet[Asset]:
         """对自定义 Action 构建的 Asset QuerySet 施加 RBAC 部门范围"""

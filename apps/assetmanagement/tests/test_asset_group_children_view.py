@@ -426,6 +426,52 @@ class TestChildrenFilters:
         for key in SUMMARY_FUZZY_FILTER_KEYS:
             assert key in mapping or key in asset_fields, f"模糊键 {key} 无法被 _build_fuzzy_q 解析"
 
+    def test_export_filterset_covers_summary_keys(self) -> None:
+        """BF-262 export 侧键集等值护栏：归一化入口字段集 ⊇ SUMMARY_FILTER_PATHS 全集。
+
+        **四方同步的第四方**（另三方：前端 assetGroupedFilters.spec.ts /
+        test_pass_through_filters_match_summary_endpoint / SUMMARY_FILTER_PATHS 权威源）：
+        资产导出端点的 10 键筛选经 ``parse_grouped_filters``（AssetGroupQuerySerializer
+        归一化）→ ``build_filtered_queryset``（_apply_summary_filters）落地，故
+        「导出可消费键集」的机器可判锚点 = **Serializer 字段集**（归一化唯一入口）
+        对 SUMMARY_FILTER_PATHS 的覆盖关系。
+
+        【为何锚定 Serializer 而非 ViewSet.filterset_fields】Asset 导出走 Selector
+        10 键路径（案 (b)），其 filterset_fields 仅 3 键（平铺列表口径）——二者本就不
+        等，断言 filterset_fields 会制造假红。Serializer 字段集才是 10 键的真实入口。
+
+        【覆盖关系而非相等】AssetGroupQuerySerializer 另含 ``no_contract``（汇总哨兵
+        键，导出侧经 _apply_summary_filters 同样消费）——故断言 ``⊇`` 而非 ``==``；
+        反向（Serializer 不得引入 SUMMARY 之外的业务筛选键）由字段逐字声明的既有
+        注释（asset_grouped_serializers.py:96-98）与本用例的显式差集断言共同夹住。
+        """
+        from apps.assetmanagement.selectors.asset_grouped_selector import SUMMARY_FILTER_PATHS
+        from apps.assetmanagement.serializers.asset_grouped_serializers import AssetGroupQuerySerializer
+
+        serializer_fields = set(AssetGroupQuerySerializer().fields)
+        summary_keys = set(SUMMARY_FILTER_PATHS)
+        assert summary_keys <= serializer_fields, (
+            f"export 归一化入口漏键：{sorted(summary_keys - serializer_fields)} "
+            "（SUMMARY_FILTER_PATHS 扩键须同步 AssetGroupQuerySerializer，DR-1）"
+        )
+        # 差集只允许汇总专属哨兵键 no_contract（导出侧经 _apply_summary_filters 消费）
+        assert serializer_fields - summary_keys == {"no_contract"}, (
+            f"export 归一化入口多出业务键：{sorted(serializer_fields - summary_keys - {'no_contract'})}"
+        )
+        # 10 键口径显式钉死（防 SUMMARY 自身被悄悄缩键 while 前端仍按 10 键透传）
+        assert summary_keys == {
+            "asset_current_status",
+            "asset_type_recordcode",
+            "asset_storage_recordcode",
+            "contract_code",
+            "asset_type_category",
+            "asset_code",
+            "asset_name",
+            "asset_brand",
+            "asset_specification",
+            "asset_contract_name",
+        }, f"SUMMARY_FILTER_PATHS 键集漂移：{sorted(summary_keys)}"
+
     def test_c_batch_filters_actually_narrow_both_ends(
         self,
         client_a: APIClient,

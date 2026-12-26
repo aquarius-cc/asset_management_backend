@@ -35,6 +35,33 @@ class TestRecycleAssetSelector:
         queryset = RecycleAssetSelector.get_queryset_for_user(auth_user)
         assert queryset.count() == 1
 
+    def test_with_asset_details_select_related_keys(self, asset, user):
+        """【BF-260 6-5】with_asset_details() 预加载键集合断言（N+1 回归锚）。
+
+        recycle_asset_serializers.py:155-156 正访问 operator_employee.employee_department
+        二级链；补 operator_employee__employee_department 预加载前该链逐条追加查询（N+1），
+        补后恒为 select_related 一次 JOIN。本断言锁定预加载键集合含二级链——
+        与 test_broken_lost_found_repair_selector.py::test_get_queryset_for_user 的
+        select_related 键集合断言同范式（稳定，免查询数基线漂移）。"""
+        outasset = OutAsset.objects.create(
+            asset_recordcode=asset,
+            outasset_date="2024-01-01",
+        )
+        _ = RecycleAsset.objects.create(
+            asset_recordcode=asset,
+            outasset_recordcode=outasset,
+            recycle_asset_date="2024-01-02",
+        )
+        queryset = RecycleAsset.objects.with_asset_details()
+        # 二级链键必在 select_related 嵌套集合（补预加载前此断言红）。
+        # 【结构注】select_related 嵌套链挂在父键下：operator_employee → {'employee_department': {}}，
+        # 顶层键集合不含二级链字面（直读实证），故断言嵌套形态而非扁平键。
+        assert queryset.query.select_related.get("operator_employee", {}).get("employee_department") is not None
+        # 一级链键保持（零回归：既有预加载不丢失）
+        assert "operator_employee" in queryset.query.select_related
+        assert "outasset_recordcode" in queryset.query.select_related
+        assert "asset_recordcode" in queryset.query.select_related
+
     def test_get_all_asset_recordcodes(self, asset, user):
         """获取所有资产记录码"""
         outasset = OutAsset.objects.create(
@@ -210,3 +237,27 @@ class TestWasteAssetSelector:
         )
         queryset = WasteAssetSelector.get_by_asset_code("A001", user=full_scope_user)
         assert queryset.count() == 1
+
+    def test_get_statistics_aggregates(self, asset, user, full_scope_user):
+        """【BF-260 6-1】get_statistics 聚合单源：total/current_year/monthly 三键口径
+        （查询集由调用方传入，本方法仅聚合，零行为变更）。"""
+        from django.utils import timezone
+
+        damaged = DamagedAsset.objects.create(asset_recordcode=asset)
+        current_year = timezone.now().year
+        WasteAsset.objects.create(
+            asset_recordcode=asset,
+            damaged_recordcode=damaged,
+            waste_asset_date=f"{current_year}-01-15",
+        )
+        queryset = WasteAsset.objects.filter(is_deleted=False)
+        stats = WasteAssetSelector.get_statistics(queryset)
+        assert stats["total_waste"] == 1
+        assert stats["current_year_count"] == 1
+        assert stats["monthly_distribution"] == {1: 1}
+        assert set(stats.keys()) == {"total_waste", "current_year_count", "monthly_distribution"}
+
+    def test_get_statistics_empty_queryset(self, full_scope_user):
+        """【BF-260 6-1】空查询集聚合：三键恒 0/空（防除零/None 兜底回归）。"""
+        stats = WasteAssetSelector.get_statistics(WasteAsset.objects.none())
+        assert stats == {"total_waste": 0, "current_year_count": 0, "monthly_distribution": {}}

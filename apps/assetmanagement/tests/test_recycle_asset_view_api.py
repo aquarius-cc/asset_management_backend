@@ -83,6 +83,18 @@ class TestRecycleAssetViewSet:
         assert response.data["code"] == 0
         assert response.data["data"]["recordcode"] == recycle_asset.recordcode
 
+    def test_retrieve_recycle_asset_no_n_plus_one(self, authenticated_client, recycle_asset):
+        """【BF-260 6-5】详情端点序列化访问 operator_employee.employee_department.department_name
+        二级链（RecycleAssetDetailSerializer:155-156，List 序列化器无此字段），
+        with_asset_details() 补 operator_employee__employee_department 预加载后
+        二级链恒为 select_related 一次 JOIN（N+1 判据由 selector 层键集合断言锁定：
+        test_recycle_damaged_waste_selector.py::test_with_asset_details_select_related_keys）。
+        本端点级用例仅锁定响应语义：二级链字段正确输出且详情 200。"""
+        url = reverse("recycle-assets-detail", kwargs={"recordcode": recycle_asset.recordcode})
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        assert "recycle_person_department" in response.data["data"]
+
     def test_update_recycle_asset(self, admin_authenticated_client, recycle_asset):
         """测试更新回收记录"""
         url = reverse("recycle-assets-detail", kwargs={"recordcode": recycle_asset.recordcode})

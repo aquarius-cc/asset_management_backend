@@ -7,7 +7,8 @@
 from datetime import date
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import Count, QuerySet
+from django.utils import timezone
 
 from apps.assetmanagement.models import WasteAsset
 from core.department_scope import get_asset_linked_queryset_for_user
@@ -60,3 +61,32 @@ class WasteAssetSelector:
         qs = WasteAsset.objects.filter(asset_recordcode__asset_code=asset_code, is_deleted=False).with_asset_details()
         qs = get_asset_linked_queryset_for_user(user, qs)  # type: ignore[assignment]
         return qs
+
+    @staticmethod
+    def get_statistics(queryset: QuerySet[WasteAsset]) -> dict[str, Any]:
+        """已报废统计聚合（BF-260 6-1：View 手写聚合下沉单源，DR-3）。
+
+        【BF-260 6-1】查询集由调用方传入（View.get_queryset 已含 RBAC 行级隔离 +
+        with_asset_details() 列裁剪），本方法仅做聚合，不改变查询集口径——零行为变更。
+
+        Args:
+            queryset: View.get_queryset() 返回的已报废查询集（已含行级隔离与预加载）
+
+        Returns:
+            {"total_waste": 总数, "current_year_count": 本年数, "monthly_distribution": {月份: 数量}}
+            键与 WasteAssetStatisticsDataSchema / View success_response 逐一对应。
+        """
+        total = queryset.count()
+        current_year = timezone.now().year
+        current_year_count = queryset.filter(waste_asset_date__year=current_year).count()
+
+        monthly: dict[int, int] = {}
+        for item in (
+            queryset.filter(waste_asset_date__year=current_year)
+            .values("waste_asset_date__month")
+            .annotate(count=Count("id"))
+            .order_by("waste_asset_date__month")
+        ):
+            monthly[item["waste_asset_date__month"]] = item["count"]
+
+        return {"total_waste": total, "current_year_count": current_year_count, "monthly_distribution": monthly}

@@ -160,26 +160,9 @@ class WasteAssetViewSet(  # type: ignore[misc]
     )
     @action(detail=False, methods=["get"])
     def statistics(self, request: Any) -> Response:
-        from django.db.models import Count
-        from django.utils import timezone
-
-        queryset = self.get_queryset()
-        total = queryset.count()
-        current_year = timezone.now().year
-        current_year_count = queryset.filter(waste_asset_date__year=current_year).count()
-
-        monthly = {}
-        for item in (
-            queryset.filter(waste_asset_date__year=current_year)
-            .values("waste_asset_date__month")
-            .annotate(count=Count("id"))
-            .order_by("waste_asset_date__month")
-        ):
-            monthly[item["waste_asset_date__month"]] = item["count"]
-
-        return success_response(
-            data={"total_waste": total, "current_year_count": current_year_count, "monthly_distribution": monthly}
-        )
+        # 【BF-260 6-1】聚合下沉 WasteAssetSelector.get_statistics 单源（DR-3），
+        # 查询集仍经 get_queryset()（RBAC 行级隔离 + with_asset_details() 列裁剪口径不变）
+        return success_response(data=WasteAssetSelector.get_statistics(self.get_queryset()))
 
     @extend_schema(
         parameters=[

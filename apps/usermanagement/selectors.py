@@ -178,20 +178,27 @@ class EmployeeSelector:
         return get_employee_scoped_queryset_for_user(user, EmployeeSelector.get_queryset_with_bind_status())
 
     @staticmethod
-    def get_employees_by_department_instance(department: Department) -> QuerySet[Employee]:
+    def get_employees_by_department_instance(department: Department, status: str | None = None) -> QuerySet[Employee]:
         """
         根据部门实例获取该部门下的所有员工
 
         【AGENTS 规范 - P1-11】供 DepartmentViewSet.employees 使用,
         避免视图层直接调用 Employee.objects.filter()
 
+        【BF-260 6-1】status 过滤下沉单源（原视图层内联 filter）；status 为 None
+        不过滤（口径不变），合法值校验仍由视图层负责（400 语义保留在边界）。
+
         Args:
             department: 部门模型实例
+            status: 员工状态筛选（可选）；None 不过滤
 
         Returns:
             员工查询集
         """
-        return Employee.objects.filter(employee_department=department)
+        queryset = Employee.objects.filter(employee_department=department)
+        if status:
+            queryset = queryset.filter(employee_status=status)
+        return queryset
 
     @staticmethod
     def get_active_employees() -> QuerySet[Employee]:

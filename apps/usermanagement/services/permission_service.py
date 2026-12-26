@@ -21,14 +21,8 @@ user_has_permission 因 G1-B 收敛已删除,查询路径统一走 get_effective
 from typing import Any
 
 from apps.authusermanagement.models import AuthUser
-from apps.usermanagement.models import (
-    EmployeeRole,
-    Permission,
-    Role,
-    RolePermission,
-    UserRole,
-)
-from core.department_scope import get_employee_for_user, is_no_department_dept_scoped
+from apps.usermanagement.permission_selector import PermissionSelector
+from core.department_scope import is_no_department_dept_scoped
 
 
 class PermissionService:
@@ -55,36 +49,21 @@ class PermissionService:
         Returns:
             权限码列表,如 ["asset:read", "asset:create", ...]
         """
-        # 1. superuser:全量权限码
+        # 1. superuser:全量权限码【BF-260 6-3②】查询链下沉 PermissionSelector 单源，编排语义不变
         if getattr(user, "is_superuser", False):
-            return list(Permission.objects.filter(is_deleted=False).values_list("permission_code", flat=True))
+            return PermissionSelector.all_active_permission_codes()
 
         # 2. 部门级角色无部门:最严兜底,仅保留查看(read)权限(全局角色不触发)
         if is_no_department_dept_scoped(user):
-            return PermissionService._view_only_permission_codes()
+            return PermissionSelector.view_only_permission_codes()
 
-        # 3. UserRole 多角色并集
-        role_ids = list(
-            UserRole.objects.filter(
-                auth_user_id=user.auth_id,
-                is_deleted=False,
-            ).values_list("role_id", flat=True)
-        )
+        # 3. UserRole 多角色并集【BF-260 6-3②】三段查询链下沉 PermissionSelector
+        role_ids = PermissionSelector.get_user_role_ids(user.auth_id)
 
         if role_ids:
-            permission_ids = list(
-                RolePermission.objects.filter(
-                    role_id__in=role_ids,
-                    is_deleted=False,
-                ).values_list("permission_id", flat=True)
-            )
+            permission_ids = PermissionSelector.get_permission_ids_for_roles(role_ids)
             if permission_ids:
-                perm_codes = list(
-                    Permission.objects.filter(
-                        id__in=permission_ids,
-                        is_deleted=False,
-                    ).values_list("permission_code", flat=True)
-                )
+                perm_codes = PermissionSelector.get_permission_codes_by_ids(permission_ids)
                 if perm_codes:
                     return list(set(perm_codes))
 
@@ -105,13 +84,6 @@ class PermissionService:
             return None
 
     @staticmethod
-    def _view_only_permission_codes() -> list[str]:
-        """无部门兜底:全库 action=read 的查看权限码(无任何操作权限)。"""
-        return list(
-            Permission.objects.filter(action="read", is_deleted=False).values_list("permission_code", flat=True)
-        )
-
-    @staticmethod
     def _fallback_role_permissions(user: Any) -> list[str]:
         """
         按 Employee.role 回退到种子角色权限(G6)。
@@ -124,38 +96,16 @@ class PermissionService:
         - role == regular_user → [](普通用户无种子权限)
         - 角色不存在或已软删除 → [](DoesNotExist 兜底,不抛错)
 
+        【BF-260 6-3②】查询链下沉 PermissionSelector 单源(get_seed_role_codes_for_user
+        + get_role_permission_codes_by_role_code),回退调度语义逐字不变。
+
         Args:
             user: AuthUser 实例
 
         Returns:
             权限码列表(可为空)
         """
-        employee = get_employee_for_user(user)
-        if not employee or not employee.role:
+        role_code = PermissionSelector.get_seed_role_codes_for_user(user)
+        if not role_code:
             return []
-
-        if employee.role == EmployeeRole.REGULAR_USER:
-            return []
-
-        try:
-            role = Role.objects.get(role_code=employee.role, is_deleted=False)
-        except Role.DoesNotExist:
-            return []
-
-        permission_ids = list(
-            RolePermission.objects.filter(
-                role_id=role.id,
-                is_deleted=False,
-            ).values_list("permission_id", flat=True)
-        )
-        if not permission_ids:
-            return []
-
-        return list(
-            set(
-                Permission.objects.filter(
-                    id__in=permission_ids,
-                    is_deleted=False,
-                ).values_list("permission_code", flat=True)
-            )
-        )
+        return PermissionSelector.get_role_permission_codes_by_role_code(role_code)

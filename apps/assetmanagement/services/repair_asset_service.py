@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, AssetOperationLog, DamagedAsset, RepairAsset
-from apps.assetmanagement.selectors import AssetSelector, DamagedAssetSelector
+from apps.assetmanagement.selectors import AssetSelector, DamagedAssetSelector, RepairAssetSelector
 from apps.assetmanagement.services.operation_log_service import OperationLogService
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from apps.notification.models import Notification
@@ -60,9 +60,11 @@ class RepairAssetService:
         AssetSelector.ensure_asset_visible(asset, user)
 
         # L1-3 防重复校验:检查是否已有 in_progress 维修记录
-        if RepairAsset.objects.filter(
-            asset_recordcode=asset, repair_status=RepairAsset.RepairStatus.IN_PROGRESS
-        ).exists():
+        # 【BF-260 6-3①】DR-1 收敛至 RepairAssetSelector.has_in_progress_repair 单源——
+        # 经 SoftDeleteManager 核验两者语义等价（objects 隐式过滤 is_deleted=False，
+        # Selector 显式条件冗余），零行为变更；IntegrityError :241-249 兜底保留为
+        # 「软删 in_progress 占用唯一槽位」有意边界（uniq_active_repair_per_asset 条件不含 is_deleted）。
+        if RepairAssetSelector.has_in_progress_repair(asset):
             logger.warning(f"重复送修被拒绝: asset={asset_code}, operator={operator_jobcode}")
             raise AppValidationError(
                 detail=f"资产 {asset_code} 已有进行中的维修记录,不可重复送修",

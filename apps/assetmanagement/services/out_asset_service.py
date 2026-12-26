@@ -9,8 +9,8 @@ from typing import Any
 from django.db import transaction
 
 from apps.assetmanagement.audit import AuditLogger
-from apps.assetmanagement.models import Asset, OutAsset, RecycleAsset
-from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector
+from apps.assetmanagement.models import Asset, OutAsset
+from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector, RecycleAssetSelector
 from apps.assetmanagement.services.employee_fk_guard import _ensure_employees_not_deleted, resolve_for_degrade
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from core.batch_mixins import BatchOperationMixin
@@ -349,7 +349,12 @@ class OutAssetService:
                 detail=f"关联资产当前状态为 {asset.asset_current_status},不允许删除出库记录",
                 error_code="STATUS_NOT_ALLOWED",
             )
-        if RecycleAsset.objects.filter(outasset_recordcode=outasset, is_deleted=False).exists():
+        # 【BF-260 6-3③】DR-1 收敛至既有 RecycleAssetSelector.exists_by_outasset——
+        # recordcode 唯一约束下 FK 对象等值与 __recordcode 键查找 SQL 等价，
+        # SoftDeleteManager 隐式过滤与显式 is_deleted=False 叠加，零行为变更。
+        # recordcode 收窄为 str（BaseModel.recordcode 可空，getattr...or "" 范式对齐
+        # employee_fk_guard.py:52；_delete_one 经 get_outasset_for_update 锁内取到行，实际非空）
+        if RecycleAssetSelector.exists_by_outasset(getattr(outasset, "recordcode", None) or ""):
             raise AppValidationError(detail="出库记录存在关联回收记录,不允许删除", error_code="HAS_RECYCLE_RECORDS")
 
         previous_status = outasset.outasset_previous_status or Asset.AssetStatus.IN_STORE

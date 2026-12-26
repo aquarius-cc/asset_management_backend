@@ -25,6 +25,8 @@ class RecycleAssetQuerySet(models.QuerySet["RecycleAsset"]):
             "asset_recordcode__asset_storage_recordcode",
             "asset_recordcode__asset_manager_recordcode",
             "operator_employee",
+            # BF-260 6-5：recycle_asset_serializers.py:155-156 正访问该二级链，补预加载消 N+1
+            "operator_employee__employee_department",
         )
 
     def for_list(self) -> "RecycleAssetQuerySet":

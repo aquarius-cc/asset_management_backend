@@ -28,11 +28,17 @@ from apps.usermanagement.serializers import (
 from apps.usermanagement.services import DepartmentService
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
 from core.department_scope import is_department_visible
+from core.exceptions import AppValidationError
 from core.mixins import LoggingMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsSystemAdmin
 from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
+
+
+#: 【BF-260 6-7】部门员工列表数量上限——切断根部门聚合放大的无界查询 OOM 面。
+#: 超限返 400 DEPARTMENT_EMPLOYEES_EXCEEDED；分页跨端改造（响应结构变更）另批 §1.3 待批。
+MAX_DEPARTMENT_EMPLOYEES = 500
 
 
 class DepartmentViewSet(
@@ -147,7 +153,6 @@ class DepartmentViewSet(
         # BF-170 OP-01:员工域行级隔离——越权访问与部门不存在同形 404(不泄露存在性)
         if not is_department_visible(department.department_code, request.user):
             raise Http404("部门不存在")
-        employees = EmployeeSelector.get_employees_by_department_instance(department)
 
         status_filter: str | None = request.query_params.get("status")
         if status_filter:
@@ -157,13 +162,23 @@ class DepartmentViewSet(
                     message=f"无效的状态值: {status_filter},有效值为: {', '.join(valid_statuses)}",
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
-            employees = employees.filter(employee_status=status_filter)
+        # 【BF-260 6-1】状态过滤下沉 EmployeeSelector 单源（校验仍在视图边界，400 语义保留）
+        employees = EmployeeSelector.get_employees_by_department_instance(department, status=status_filter)
+
+        # 【BF-260 6-7】部门员工数量上限兜底——切断根部门聚合放大的无界查询 OOM 面；
+        # 分页跨端改造（响应结构变更）另批登记 §1.3 待批残余
+        employee_count = employees.count()
+        if employee_count > MAX_DEPARTMENT_EMPLOYEES:
+            raise AppValidationError(
+                detail=f"部门 {department.department_code} 员工数 {employee_count} 超过上限 {MAX_DEPARTMENT_EMPLOYEES}，请使用分页或缩小筛选范围",
+                error_code="DEPARTMENT_EMPLOYEES_EXCEEDED",
+            )
 
         serializer = EmployeeSerializer(employees, many=True)
         return success_response(
             data={
                 "department": DepartmentSerializer(department).data,
-                "employees_count": employees.count(),
+                "employees_count": employee_count,
                 "employees": serializer.data,
             },
             message="查询成功",

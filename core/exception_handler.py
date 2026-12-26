@@ -5,8 +5,10 @@
 """
 
 import logging
+import traceback
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError
 from rest_framework import status
 from rest_framework.response import Response
@@ -17,6 +19,34 @@ from utils.response_utils import error_response
 
 
 logger = logging.getLogger(__name__)
+
+# 【BF-261 7-3】栈帧摘要最大帧数(防超长堆栈撑爆日志行;默认 20 帧足够定位)
+_MAX_STACK_FRAMES = 20
+
+
+def _extract_stack_frames(exc: Any) -> list[dict[str, Any]]:
+    """生成受控结构化栈帧摘要(仅相对路径/行号/函数名,无源码行/局部变量/str(exc))。
+
+    【A5/OC-3 硬防线保留】formatter 永不吃 exc_info(连接串/DETAIL: Key (col)=(value)
+    不落盘);本函数仅在 LOG_STACK_FRAMES=True(AR-4 default-deny)时被调用,产出帧列表
+    经 extra={"stack_frames":...} 落日志,供无 Sentry 环境定位具体帧。
+    路径归一为相对 BACKEND 根(去绝对路径泄露面);异常无 __traceback__ 时返回 []。
+    """
+    tb = getattr(exc, "__traceback__", None)
+    if tb is None:
+        return []
+    try:
+        backend_root = str(settings.BASE_DIR)
+    except AttributeError:  # pragma: no cover - settings 缺 BASE_DIR 的兜底
+        backend_root = ""
+    frames: list[dict[str, Any]] = []
+    for frame in traceback.extract_tb(tb)[-_MAX_STACK_FRAMES:]:
+        filename = frame.filename
+        if backend_root and filename.startswith(backend_root):
+            filename = filename[len(backend_root) :].lstrip("\\/")
+        frames.append({"file": filename, "line": frame.lineno, "function": frame.name})
+    return frames
+
 
 # IntegrityError 子类型 → 用户可读消息映射
 _INTEGRITY_ERROR_MAP: dict[str, str] = {
@@ -102,7 +132,12 @@ def _handle_unhandled_exception(exc: Any) -> Response:
     # 【A5/OC-3】去 exc_info(formatter 会落 traceback 与 str(exc),连接串/业务值泄露面);
     # 堆栈改走 Sentry 捕获唯一出口,排障靠 exception_type + trace_id + Sentry 事件
     capture_exception_safe(exc)
-    logger.error("未处理异常(exception_type=%s)", exception_type(exc))
+    # 【BF-261 7-3/AR-4】LOG_STACK_FRAMES=True 时附受控栈帧摘要(仅相对路径/行号/函数名,
+    # 无源码行/局部变量/str(exc));default-deny,formatter 仍永不吃 exc_info(硬防线保留)
+    extra: dict[str, Any] = {}
+    if getattr(settings, "LOG_STACK_FRAMES", False):
+        extra["stack_frames"] = _extract_stack_frames(exc)
+    logger.error("未处理异常(exception_type=%s)", exception_type(exc), extra=extra)
     return error_response(message="服务器内部错误,请稍后重试", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

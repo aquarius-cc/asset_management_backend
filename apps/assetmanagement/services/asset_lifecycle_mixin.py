@@ -1,11 +1,4 @@
-"""
-资产生命周期管理 Mixin
-
-提供资产状态流转相关的业务方法:标记损坏/遗失、找回、维修记录删除。
-维修状态流转(送修/完成/失败)统一收敛至 RepairAssetService,禁止在
-本 Mixin 重复实现。
-被 AssetService 继承以保持统一 API。
-"""
+"""资产生命周期管理 Mixin:状态流转(标记损坏/遗失、找回、维修记录删除);被 AssetService 继承。"""
 
 import logging
 from collections.abc import Callable
@@ -321,7 +314,7 @@ class AssetLifecycleMixin:
         *,
         user: Any,
     ) -> dict[str, Any]:
-        """软删除维修记录(进行中的记录拒绝,防止资产卡死 repairing)"""
+        """软删除维修记录(进行中拒绝;BF-261 4-4 快照守 BF-254)"""
         from apps.assetmanagement.models import RepairAsset
 
         obj = RepairAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
@@ -329,7 +322,6 @@ class AssetLifecycleMixin:
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
         # 失败关闭;孤儿 FK → ASSET_NOT_FOUND 受控错误,不再 500;校验不过不落审计)
         asset = _visible_asset_of(obj, user)
-
         if obj.repair_status == RepairAsset.RepairStatus.IN_PROGRESS:
             from core.exceptions import AppValidationError
 
@@ -348,6 +340,10 @@ class AssetLifecycleMixin:
             description=f"维修记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
+            before_data={"recordcode": recordcode, "repair_status": obj.repair_status, "is_deleted": False},
+            after_data={"is_deleted": True},
+            related_record_code=recordcode,
+            related_record_type="RepairAsset",
         )
         return {"recordcode": recordcode, "status": "deleted"}
 
@@ -361,7 +357,7 @@ class AssetLifecycleMixin:
         *,
         user: Any,
     ) -> dict[str, Any]:
-        """软删除损坏资产记录(事务包裹、逐条校验、审计日志)"""
+        """软删除损坏资产记录(BF-261 4-4 快照守 BF-254)"""
         obj = BrokenAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
@@ -377,6 +373,10 @@ class AssetLifecycleMixin:
             description=f"损坏资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
+            before_data={"recordcode": recordcode, "is_deleted": False},
+            after_data={"is_deleted": True},
+            related_record_code=recordcode,
+            related_record_type="BrokenAsset",
         )
         return {"recordcode": recordcode, "status": "deleted"}
 
@@ -390,7 +390,7 @@ class AssetLifecycleMixin:
         *,
         user: Any,
     ) -> dict[str, Any]:
-        """软删除遗失资产记录(事务包裹、逐条校验、审计日志)"""
+        """软删除遗失资产记录(BF-261 4-4 快照守 BF-254)"""
         obj = LostAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
@@ -406,6 +406,10 @@ class AssetLifecycleMixin:
             description=f"遗失资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
+            before_data={"recordcode": recordcode, "is_deleted": False},
+            after_data={"is_deleted": True},
+            related_record_code=recordcode,
+            related_record_type="LostAsset",
         )
         return {"recordcode": recordcode, "status": "deleted"}
 
@@ -419,7 +423,7 @@ class AssetLifecycleMixin:
         *,
         user: Any,
     ) -> dict[str, Any]:
-        """软删除找回资产记录(事务包裹、逐条校验、审计日志)"""
+        """软删除找回资产记录(BF-261 4-4 快照守 BF-254)"""
         obj = FoundAsset.objects.select_for_update().get(recordcode=recordcode, is_deleted=False)
 
         # BEQ-02 行级隔离: 删除前校验关联资产在用户可见范围(DR-1 单源 _visible_asset_of,
@@ -435,6 +439,10 @@ class AssetLifecycleMixin:
             description=f"找回资产记录删除: {recordcode}",
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
+            before_data={"recordcode": recordcode, "is_deleted": False},
+            after_data={"is_deleted": True},
+            related_record_code=recordcode,
+            related_record_type="FoundAsset",
         )
         return {"recordcode": recordcode, "status": "deleted"}
 

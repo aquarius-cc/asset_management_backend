@@ -63,6 +63,13 @@ TRUST_PROXY_HEADERS = config("TRUST_PROXY_HEADERS", default=False, cast=bool)
 # 【资源防护 #40】Excel 导出行数上限,超限拒绝导出(防止无界 queryset 全量迭代 OOM)
 EXPORT_MAX_ROWS = config("EXPORT_MAX_ROWS", default=10000, cast=int)
 
+# 【BF-261 7-3/AR-4】未处理异常受控栈帧摘要开关(default-deny)。
+# False(默认):堆栈仍走 Sentry 唯一出口(production.py SENTRY_DSN 按需启用),日志仅记异常类型;
+# True:exception_handler 经 traceback.extract_tb 生成仅含相对路径/行号/函数名的帧列表
+# (无源码行/局部变量/str(exc)),以 extra={"stack_frames":...} 落日志,经 _EXTRA_WHITELIST
+# 透传——保留 A5/OC-3 硬防线(formatter 永不吃 exc_info,连接串/DETAIL: Key 不落盘)。
+LOG_STACK_FRAMES = config("LOG_STACK_FRAMES", default=False, cast=bool)
+
 # 自定义用户模型
 AUTH_USER_MODEL = "authusermanagement.AuthUser"
 

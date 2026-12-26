@@ -65,10 +65,10 @@ def _parse_paid_record(raw: str | None) -> dict[str, Any]:
             ]
         }
     if isinstance(data, dict):
-        # BF-242 发现 3-3:非 list 形态(null/str/int/dict 等)一律归一为 [],
-        # 单点收敛,四处消费点(_recalc_paid_amounts/add/delete/approve)自动获益
-        if not isinstance(data.get("payments"), list):
-            data["payments"] = []
+        # BF-242 发现 3-3 + BF-261 4-1:非 list 归一为 [](单行三元,语义等价)、非 dict 元素单点过滤
+        # (与 sum_active_paid 同口径);过滤须在 list 归一之后,否则非 list 标量(如 123)迭代 TypeError
+        data["payments"] = [] if not isinstance(data.get("payments"), list) else data["payments"]
+        data["payments"] = [p for p in data["payments"] if isinstance(p, dict)]
         return data
     return {"payments": []}
 

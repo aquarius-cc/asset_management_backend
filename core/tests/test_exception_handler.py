@@ -188,3 +188,70 @@ def test_resource_conflict_version_error_code_exposed_in_data():
     assert response.status_code == status.HTTP_409_CONFLICT
     assert set(response.data.keys()) == {"code", "message", "data"}
     assert response.data["data"] == {"error_code": "VERSION_CONFLICT"}
+
+
+# ==================== BF-261 7-3 受控栈帧摘要（LOG_STACK_FRAMES，AR-4 default-deny） ====================
+
+
+def _raise_value_error_with_traceback() -> ValueError:
+    """构造带真实 __traceback__ 的 ValueError（_call_handler 前须已 raise 过）"""
+    try:
+        raise ValueError("boom-with-traceback")
+    except ValueError as exc:
+        return exc
+
+
+def test_stack_frames_absent_by_default(caplog):
+    """【7-3 default-deny】LOG_STACK_FRAMES 未开启时日志无 stack_frames，exc_info 仍不落盘"""
+    from django.conf import settings
+
+    assert getattr(settings, "LOG_STACK_FRAMES", False) is False  # AR-4 默认关
+    exc = _raise_value_error_with_traceback()
+    with caplog.at_level(logging.ERROR, logger="core.exception_handler"):
+        response = _call_handler(exc)
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    records = [r for r in caplog.records if r.name == "core.exception_handler" and r.levelno == logging.ERROR]
+    assert len(records) == 1
+    assert not hasattr(records[0], "stack_frames")  # 关态无帧摘要
+    assert records[0].exc_info is None  # A5/OC-3 硬防线：formatter 永不吃 exc_info
+
+
+def test_stack_frames_present_when_enabled(monkeypatch, caplog):
+    """【7-3 开态】LOG_STACK_FRAMES=True 时日志附 stack_frames（仅 file/line/function 三键）"""
+    from django.conf import settings
+
+    from core.exception_handler import _extract_stack_frames
+
+    monkeypatch.setattr(settings, "LOG_STACK_FRAMES", True, raising=False)
+    exc = _raise_value_error_with_traceback()
+
+    # 帧摘要纯函数：三键形态 + 无源码行/局部变量/str(exc)
+    frames = _extract_stack_frames(exc)
+    assert frames, "带 traceback 的异常须产出非空帧列表"
+    for frame in frames:
+        assert set(frame.keys()) == {"file", "line", "function"}
+        assert "boom-with-traceback" not in str(frame)  # 异常文本不落帧
+
+    with caplog.at_level(logging.ERROR, logger="core.exception_handler"):
+        response = _call_handler(exc)
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    records = [r for r in caplog.records if r.name == "core.exception_handler" and r.levelno == logging.ERROR]
+    assert len(records) == 1
+    assert hasattr(records[0], "stack_frames")
+    assert records[0].exc_info is None  # 开态仍不放开 exc_info（硬防线保留）
+
+
+def test_extract_stack_frames_no_traceback_returns_empty():
+    """无 __traceback__ 的异常（未 raise 过）帧摘要返回 []（不崩溃）"""
+    from core.exception_handler import _extract_stack_frames
+
+    assert _extract_stack_frames(ValueError("never-raised")) == []
+
+
+def test_formatter_whitelist_passes_stack_frames():
+    """【7-3】_EXTRA_WHITELIST 含 stack_frames（default-deny 白名单登记，漏登即红）"""
+    from core.json_formatter import _EXTRA_WHITELIST
+
+    assert "stack_frames" in _EXTRA_WHITELIST

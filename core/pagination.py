@@ -42,12 +42,9 @@ class CustomPageNumberPagination(PageNumberPagination):
             - 如果有分页参数 → 返回当前页的查询集
             - 如果无分页参数 → 返回第一页(强制分页,防止大数据量内存溢出)
         """
-        # 【修复】无分页参数时默认返回第一页,而非全部数据
-        # 防止大数据量下内存溢出和响应超时
-        request.query_params.get(self.page_query_param)
-        request.query_params.get(self.page_size_query_param)
-
-        # 执行分页逻辑
+        # 【BF-261 2-3】原 :47-48 两行 request.query_params.get(...) 取参结果丢弃
+        # (空转死代码)已删除——强制分页语义由 super().paginate_queryset 承载,零行为变更
+        # (core/tests/test_pagination.py 死码守卫 + 行为保留锚锁定)。
         return super().paginate_queryset(queryset, request, view)
 
     def get_paginated_response(self, data: Any) -> Any:

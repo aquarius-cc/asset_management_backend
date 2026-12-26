@@ -152,6 +152,19 @@ class TestParsePaidRecordRuntimeFallback:
         result = _parse_paid_record(raw)
         assert isinstance(result["payments"], list)
 
+    def test_non_dict_elements_filtered_out(self):
+        """【BF-261 4-1】payments 列表内非 dict 元素单点过滤(与 sum_active_paid 同口径)。
+
+        delete/approve 的 p["id"]/p["status"] 访问不再因脏数据非 dict 元素 500;
+        合法 dict 元素零影响(与 test_dict_with_payments_returned_verbatim 对照)。"""
+        raw = '{"payments": ["bad", 42, null, {"id": "pay_ok", "status": "approved", "amount": "1.00"}]}'
+        result = _parse_paid_record(raw)
+        assert result["payments"] == [{"id": "pay_ok", "status": "approved", "amount": "1.00"}]
+
+    def test_all_non_dict_elements_yield_empty_list(self):
+        """【BF-261 4-1】全非 dict 元素 → 过滤后空列表(不崩溃,与 BF-242 归一口径一致)"""
+        assert _parse_paid_record('{"payments": ["a", 1, null, true]}') == {"payments": []}
+
     def test_text_branch_builds_pending_entries_with_now_created_at(self):
         # 【G5】运行期文本回退 = pending + created_at=now(非 recorded_at)
         raw = "2024-01-15 10:00:00: 付款 10000 元 - 首付款"

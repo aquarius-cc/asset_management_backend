@@ -306,8 +306,18 @@ class AuditLogger:
         description: str = "",
         operator_jobcode: str | None = None,
         operator_name: str | None = None,
+        before_data: dict[str, Any] | None = None,
+        after_data: dict[str, Any] | None = None,
+        related_record_code: str | None = None,
+        related_record_type: str | None = None,
     ) -> bool:
-        """记录资产操作日志(通用方法)"""
+        """记录资产操作日志(通用方法)
+
+        【BF-261 4-4】before_data/after_data 快照透传(可选参数,默认 None 向后兼容,
+        现有调用方零影响)——下游 OperationLogService.log_operation 已支持快照并经
+        _to_json_safe + mask_sensitive_snapshot 收口(与 log_asset_update/log_state_change
+        同口径,DR-1)。守 BF-254 裁定:写侧明文、不动 AUDIT_SENSITIVE_FIELD_MASKERS、
+        读侧序列化器按角色剔除。"""
         return AuditLogger._safe_log(
             _operation_log_service().log_operation,
             asset_code=asset_code,
@@ -317,6 +327,10 @@ class AuditLogger:
             description=description,
             operator_jobcode=operator_jobcode,
             operator_name=operator_name,
+            before_data=before_data,
+            after_data=after_data,
+            related_record_code=related_record_code,
+            related_record_type=related_record_type,
         )
 
     @staticmethod

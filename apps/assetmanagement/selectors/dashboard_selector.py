@@ -365,15 +365,33 @@ class DashboardSelector:
         返回格式对齐前端 types/dashboard.ts MaintenanceReminder：
         [{"id": int, "asset_code": str, "asset_name": str, "maintenance_date": str, "type": str}]
         注：maintenance_date 取 asset_entry_date（入库日期），type 暂固定为 "定期检查"。
+
+        【BF-261 4-1】先 DB 层超集过滤再 Python 精确复筛后截断(与 get_expiring_assets
+        的 M-03 修复同构)——原实现 order_by(asset_entry_date)[:_ALERT_LIMIT] 先取最老
+        50 条再复筛,合格行落在 51+ 名次即漏报。超集 cutoff = now-24月+31天(纯标量
+        日期,SQLite/PostgreSQL 一致);合格条件(usage_months>=24)与排序键(入库升序)
+        同向的等价性由 test_dashboard_alert_window.py::TestMaintenanceRemindersTruncation
+        锁定,本改造不改变该事实,仅消除「合格行超 50 条时的截断漏报」边界。
         """
+        from datetime import timedelta
+
+        from dateutil.relativedelta import relativedelta
         from django.utils import timezone
 
         now = timezone.localdate()  # 【MA-13】CST 日历日
 
+        # 超集 cutoff:usage_months>=24 ⇔ asset_entry_date <= now-24月(月整数运算无钳位);
+        # +31 天吸收 Python usage_months 与 DB 日历日边界的临界差异(精确判定仍在 Python 复筛)。
+        cutoff = now - relativedelta(months=24) + timedelta(days=31)
+
         assets = (
             DashboardSelector._scoped_asset_queryset(user)
-            .filter(asset_current_status=Asset.AssetStatus.IN_USE, asset_entry_date__isnull=False)
-            .order_by("asset_entry_date")[:_ALERT_LIMIT]
+            .filter(
+                asset_current_status=Asset.AssetStatus.IN_USE,
+                asset_entry_date__isnull=False,
+                asset_entry_date__lte=cutoff,
+            )
+            .order_by("asset_entry_date")
         )
 
         result = []
@@ -391,4 +409,5 @@ class DashboardSelector:
                     }
                 )
 
-        return sorted(result, key=lambda x: x["maintenance_date"])
+        result.sort(key=lambda x: x["maintenance_date"])
+        return result[:_ALERT_LIMIT]

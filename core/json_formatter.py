@@ -22,6 +22,9 @@ _EXTRA_WHITELIST = frozenset(
         "frontend_context",
         "error_type",
         "error_message",
+        # 【BF-261 7-3】受控栈帧摘要(仅相对路径/行号/函数名,LOG_STACK_FRAMES 门控,
+        # default-deny;A5/OC-3 硬防线保留——formatter 仍永不吃 exc_info)
+        "stack_frames",
     }
 )
 

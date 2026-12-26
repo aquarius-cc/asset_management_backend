@@ -190,3 +190,42 @@ class TestMaintenanceRemindersTruncation:
 
         result = DashboardSelector.get_maintenance_reminders(full_scope_user)
         assert {item["asset_code"] for item in result} == {spec[0] for spec in old}
+
+    def test_qualifying_beyond_first_50_are_returned(self, storage, asset_type, full_scope_user):
+        """【BF-261 4-1】结构防御锁定:合格行落在最老 50 名次之外仍须入选。
+
+        【判别力说明】本端点合格条件(入库满 24 月)与排序键(入库升序)同向,旧实现
+        「先截断后过滤」在此数据形态下不丢行(TestMaintenanceRemindersTruncation
+        的 test_keep_all_qualifying_rows 即 M-03 订正锁定的该事实)——故本用例
+        **非先红锚**,而是结构防御的行为锁定:新实现 DB 层超集过滤
+        (asset_entry_date__lte=now-24月+31天)直接排除不合格行,与 get_expiring_assets
+        的 M-03 窗口口径同构,防未来排序键/合格条件漂移导致截断漏报。
+        55 条入库 12 月(不合格)占据最老名次 + 4 条入库 26 月(合格)落在 51+ 名次,
+        4 条合格行须全入选。"""
+        today = timezone.localdate()  # 【MA-13】与被测口径同源（CST 日历日），不依赖进程 TZ
+        young = [
+            (f"MNT-YNG2-{i:03d}", today - relativedelta(years=1), 0, today - relativedelta(months=12), "in_use")
+            for i in range(55)
+        ]
+        old = [
+            (f"MNT-OLD2-{i:03d}", today - relativedelta(years=1), 0, today - relativedelta(months=26), "in_use")
+            for i in range(4)
+        ]
+        _bulk_assets(storage, asset_type, young + old)
+
+        result = DashboardSelector.get_maintenance_reminders(full_scope_user)
+        assert {item["asset_code"] for item in result} == {spec[0] for spec in old}
+
+    def test_caps_at_alert_limit_after_filter(self, storage, asset_type, full_scope_user):
+        """【BF-261 4-1】60 条全合格时仍封顶 50 条(截断在过滤+排序之后,防载荷放大到全表)。"""
+        today = timezone.localdate()  # 【MA-13】与被测口径同源（CST 日历日），不依赖进程 TZ
+        _bulk_assets(
+            storage,
+            asset_type,
+            [
+                (f"MNT-CAP-{i:03d}", today - relativedelta(years=1), 0, today - relativedelta(months=25), "in_use")
+                for i in range(60)
+            ],
+        )
+        result = DashboardSelector.get_maintenance_reminders(full_scope_user)
+        assert len(result) == 50

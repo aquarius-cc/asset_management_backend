@@ -440,7 +440,24 @@ class TestDashboardSchemaDeclaredParameters:
         import json
         from pathlib import Path
 
-        baseline_path = Path(__file__).resolve().parents[3] / "api-schema-baseline.json"
+        # 【BF-262 修复】路径解析改为「自 __file__ 逐级向上找 manage.py + 基线 json
+        # 共现」锚定后端根，替代原 parents[3] 硬编码层数——mutmut 把源码复制到
+        # mutants/ 临时目录执行时，parents[3] 会落到 mutants/ 而非后端根（基线 json
+        # 不在 also_copy 集内），FileNotFoundError 经 -x 即停中断整个变异 run
+        # （CI run 52109988817 实证）。双条件锚（manage.py 与基线 json 共现）：
+        # 真实 mutmut 复制树无 manage.py（also_copy 集不含，setup.cfg 易错点 5 机制），
+        # 搜索必达外层后端根；即便复制树含 manage.py 也不会误停（还须基线 json 共现）。
+        current = Path(__file__).resolve()
+        backend_root = next(
+            (
+                p
+                for p in [current, *current.parents]
+                if (p / "manage.py").exists() and (p / "api-schema-baseline.json").exists()
+            ),
+            None,
+        )
+        assert backend_root is not None, "未能从测试文件向上定位含 manage.py + api-schema-baseline.json 的后端根目录"
+        baseline_path = backend_root / "api-schema-baseline.json"
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         found: set[str] = set()
 

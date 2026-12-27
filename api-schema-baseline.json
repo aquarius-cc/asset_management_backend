@@ -12925,7 +12925,29 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "No response body"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "additionalProperties": {}
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
+                        "description": "已标记为已读"
                     }
                 }
             }
@@ -12944,7 +12966,28 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "No response body"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/NotificationMarkAllReadData"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
+                        "description": "已标记为已读数量"
                     }
                 }
             }
@@ -12963,7 +13006,28 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "No response body"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/NotificationUnreadCountData"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
+                        "description": "未读通知数量"
                     }
                 }
             }
@@ -22930,6 +22994,28 @@
                     "related_url",
                     "title",
                     "type"
+                ]
+            },
+            "NotificationMarkAllReadData": {
+                "type": "object",
+                "properties": {
+                    "marked_count": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "marked_count"
+                ]
+            },
+            "NotificationUnreadCountData": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "count"
                 ]
             },
             "OutAssetCreate": {

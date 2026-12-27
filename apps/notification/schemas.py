@@ -17,10 +17,16 @@ apps/notification/tests/test_notification_openapi_contract.py 双向护栏锁定
 
 【enum 语义边界】声明 enum 仅钉值域文档；运行时保持宽松（CharField 接受任意字符串，
 未知值经 Selector 过滤返回空集、不 400）——零运行时行为变更（OS-5）。
+
+【BF-264 追加】三条残留操作（unread-count / read-all / read）的 data 载荷键名
+单源在此（UNREAD_COUNT_DATA_KEY / MARK_ALL_READ_DATA_KEY），运行期视图字典键与
+文档侧 inline_serializer 字段键共用同一常量——AST 双侧锚
+（test_notification_openapi_contract.py::test_data_keys_ast_anchor_both_sides）
+锁定两侧均为常量引用，任一侧改字符串字面量即红。
 """
 
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter
+from drf_spectacular.utils import OpenApiParameter, inline_serializer
 from rest_framework import serializers
 
 from apps.notification.models import Notification
@@ -63,6 +69,25 @@ def _param_type(field: serializers.Field) -> OpenApiTypes:  # type: ignore[type-
     raise TypeError(f"未登记的查询字段类型: {type(field).__name__}")
 
 
+#: BF-264：三条残留操作的 data 载荷键名单源（运行期视图与文档侧组件共用）。
+#: 字典键必须用本常量计算（禁字符串字面量）——AST 双侧锚
+#: test_data_keys_ast_anchor_both_sides 锁定 views.py 与 schemas.py 两侧。
+UNREAD_COUNT_DATA_KEY = "count"
+MARK_ALL_READ_DATA_KEY = "marked_count"
+
+#: BF-264：data 载荷文档侧组件（fields 键为计算键，ast.Name 锚识别）。
+#: mark_read 无载荷组件——运行时 success_response 缺省 data → {}，
+#: 视图侧直接声明 OpenApiTypes.OBJECT（见 views.py @extend_schema）。
+NotificationUnreadCountData = inline_serializer(
+    name="NotificationUnreadCountData",
+    fields={UNREAD_COUNT_DATA_KEY: serializers.IntegerField()},
+)
+NotificationMarkAllReadData = inline_serializer(
+    name="NotificationMarkAllReadData",
+    fields={MARK_ALL_READ_DATA_KEY: serializers.IntegerField()},
+)
+
+
 def build_notification_list_parameters() -> list[OpenApiParameter]:
     """从 NotificationQuerySerializer 单源生成 query 参数声明（DR-1 / OS-9）。
 
@@ -83,6 +108,10 @@ def build_notification_list_parameters() -> list[OpenApiParameter]:
 
 
 __all__ = [
+    "MARK_ALL_READ_DATA_KEY",
     "NOTIFICATION_LIST_OPERATION_ID",
+    "UNREAD_COUNT_DATA_KEY",
+    "NotificationMarkAllReadData",
+    "NotificationUnreadCountData",
     "build_notification_list_parameters",
 ]

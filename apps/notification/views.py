@@ -10,14 +10,22 @@
 
 from typing import Any, NotRequired, TypedDict, cast
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.notification.schemas import NOTIFICATION_LIST_OPERATION_ID, build_notification_list_parameters
+from apps.notification.schemas import (
+    MARK_ALL_READ_DATA_KEY,
+    NOTIFICATION_LIST_OPERATION_ID,
+    UNREAD_COUNT_DATA_KEY,
+    NotificationMarkAllReadData,
+    NotificationUnreadCountData,
+    build_notification_list_parameters,
+)
 from apps.notification.selectors import NotificationSelector
 from apps.notification.serializers import NotificationQuerySerializer, NotificationSerializer
 from apps.notification.services import mark_all_notifications_read, mark_notification_read
@@ -97,6 +105,7 @@ class NotificationListView(APIView):
         return success_response(data=data)
 
 
+@extend_schema(responses={200: OpenApiResponse(response=NotificationUnreadCountData, description="未读通知数量")})
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def unread_count(request: Request) -> Response:
@@ -104,9 +113,10 @@ def unread_count(request: Request) -> Response:
     jobcode = request.user.auth_username  # type: ignore[union-attr]
     # AUD-52: 查询收敛 Selector(含 is_deleted 过滤), 不再直查 ORM
     count = NotificationSelector.list_for_user(jobcode, is_read=False).count()
-    return success_response(data={"count": count})
+    return success_response(data={UNREAD_COUNT_DATA_KEY: count})
 
 
+@extend_schema(responses={200: OpenApiResponse(response=OpenApiTypes.OBJECT, description="已标记为已读")})
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
 def mark_read(request: Request, notification_id: int) -> Response:
@@ -120,6 +130,7 @@ def mark_read(request: Request, notification_id: int) -> Response:
     return success_response(message="已标记为已读")
 
 
+@extend_schema(responses={200: OpenApiResponse(response=NotificationMarkAllReadData, description="已标记为已读数量")})
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
 def mark_all_read(request: Request) -> Response:
@@ -127,4 +138,4 @@ def mark_all_read(request: Request) -> Response:
     jobcode = request.user.auth_username  # type: ignore[union-attr]
     # AUD-52: 写下沉 Service(排除软删)
     count = mark_all_notifications_read(jobcode)
-    return success_response(data={"marked_count": count})
+    return success_response(data={MARK_ALL_READ_DATA_KEY: count})

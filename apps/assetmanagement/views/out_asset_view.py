@@ -37,9 +37,6 @@ from utils.user_utils import resolve_operator
 from ._mixins import AdminWritePermissionMixin, OperatorContextMixin, RecordcodeLookupMixin
 
 
-OUTASSET_STATUS_MAP = dict(OutAsset.OUTASSET_STATUS_CHOICES) if hasattr(OutAsset, "OUTASSET_STATUS_CHOICES") else {}
-
-
 @extend_schema(tags=["出库管理"])
 class OutAssetViewSet(  # type: ignore[misc]
     OperatorContextMixin,

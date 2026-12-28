@@ -356,6 +356,107 @@ class TestContractViewSet:
         assert contract.initial_check_date is None
         assert contract.final_check_date is None
 
+    def test_batch_create_settlement_status_amount_unpaid(self, admin_authenticated_client):
+        """BF-258 补强1:结算态批量创建 amount_unpaid 以结算价为分母(端到端口径)
+
+        此前两例(传值/null)均用 purchasing,未直锁 3-1 的原始 P2 影响——
+        结算态漏传 settlemented_price 时 amount_unpaid 会按合同金额失准。
+        """
+        url = reverse("contracts-batch-create")
+        data = {
+            "items": [
+                {
+                    "contract_code": "BATCH-STL-001",
+                    "contract_name": "结算态口径合同",
+                    "contract_amount": "10000.00",
+                    "contract_status": "settlement_done",
+                    "contract_type": "service",
+                    "contract_start_date": "2026-01-05",
+                    "amount_paid": 3000,
+                    "settlemented_price": "8000.00",
+                    "initial_check_date": "2026-01-10",
+                    "final_check_date": "2026-01-20",
+                },
+            ]
+        }
+        response = admin_authenticated_client.post(url, data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["data"]["success_count"] == 1
+        item = response.data["data"]["success_items"][0]
+        assert item["settlemented_price"] == "8000.00"
+        assert item["initial_check_date"] == "2026-01-10"
+        assert item["final_check_date"] == "2026-01-20"
+        assert item["amount_paid"] == "3000.00"
+        assert item["amount_unpaid"] == "5000.00"
+        contract = Contract.objects.get(contract_code="BATCH-STL-001")
+        # calculate_amount_unpaid 结算分支:结算价 8000 - 期初已付 3000
+        assert contract.amount_unpaid == Decimal("5000.00")
+        assert contract.amount_paid == Decimal("3000.00")
+
+    @pytest.mark.parametrize("settlement_state", ["final_check", "project_finished"])
+    def test_batch_create_late_settlement_states_rejected_by_choice_field(
+        self, admin_authenticated_client, settlement_state
+    ):
+        """BF-258 补强1(实证订正):批量入口 ChoiceField 不含 FSM 后段两态 → 400 拦截
+
+        ContractBatchCreateItemSerializer.contract_status choices 为 purchasing~
+        project_settlement 七态;final_check/project_finished 属 FSM 后段,创建/批量
+        入口一律 400(既有契约,非本批引入)。后段状态的历史回填走单条 create 的
+        ContractCreateSerializer(模型字段全域)或 update_settlement_status 路径,
+        见 test_batch_create_terminal_status_shared_path——勿以 FSM 态域反推批量入口。
+        结算口径的 _SETTLEMENT_STATES 全域断言由 Service 层测试承担
+        (test_contract_payment_lock_and_settlement.py 已锁 settlement_done 分支)。
+        """
+        url = reverse("contracts-batch-create")
+        code = f"BATCH-STL-{settlement_state.upper()}"
+        data = {
+            "items": [
+                {
+                    "contract_code": code,
+                    "contract_name": f"结算态口径合同-{settlement_state}",
+                    "contract_amount": "10000.00",
+                    "contract_status": settlement_state,
+                    "contract_type": "service",
+                    "contract_start_date": "2026-01-05",
+                    "amount_paid": 3000,
+                    "settlemented_price": "8000.00",
+                },
+            ]
+        }
+        response = admin_authenticated_client.post(url, data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not Contract.objects.filter(contract_code=code).exists()
+
+    def test_batch_create_settlement_ceiling_exceeded(self, admin_authenticated_client):
+        """BF-258 补强1:结算态已付超结算价 → 逐条 fail_items(BF-235 守卫经批量入口贯通)
+
+        【实证口径】AppValidationError(PAYMENT_EXCEEDS_CEILING) 被 batch_mixins
+        逐条捕获,HTTP 恒 200;事务内抛错回滚,该合同不得落库。
+        """
+        url = reverse("contracts-batch-create")
+        data = {
+            "items": [
+                {
+                    "contract_code": "BATCH-OVER-001",
+                    "contract_name": "超限合同",
+                    "contract_amount": "10000.00",
+                    "contract_status": "settlement_done",
+                    "contract_type": "service",
+                    "contract_start_date": "2026-01-05",
+                    "amount_paid": 9000,
+                    "settlemented_price": "8000.00",
+                },
+            ]
+        }
+        response = admin_authenticated_client.post(url, data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["code"] == 0
+        assert response.data["data"]["success_count"] == 0
+        assert response.data["data"]["fail_count"] == 1
+        fail_item = response.data["data"]["fail_items"][0]
+        assert fail_item["error_code"] == "PAYMENT_EXCEEDS_CEILING"
+        assert not Contract.objects.filter(contract_code="BATCH-OVER-001").exists()
+
     def test_update_contract_amount_paid_is_read_only(self, admin_authenticated_client, contract):
         """Q-B:Update 入口三字段全只读,直写应被拒绝而非静默生效"""
         url = reverse("contracts-detail", kwargs={"recordcode": contract.recordcode})

@@ -1147,6 +1147,62 @@
         }
       ]
     },
+    "POST /api/v1/assets/contracts/batch-create": {
+      "body": [
+        {
+          "field": "items[].row_number",
+          "note": "Excel 行号(可选,用于失败条目回显定位)"
+        },
+        {
+          "field": "items[].contract_code",
+          "note": "合同编码(必填,单次内不得重复)"
+        },
+        {
+          "field": "items[].contract_name",
+          "note": "合同名称(必填)"
+        },
+        {
+          "field": "items[].amount_paid",
+          "note": "期初已付金额(保存时规范化为一条已通过付款记录,经 _recalc_paid_amounts 落库)"
+        },
+        {
+          "field": "items[].settlemented_price",
+          "note": "最终结算金额(元);结算三态下为付款上限分母(BF-258 3-1 补声明,此前 DRF 静默丢弃)"
+        },
+        {
+          "field": "items[].initial_check_date",
+          "note": "初步验收日期(BF-258 3-1 补声明;空白日期归一 null,allow_null)"
+        },
+        {
+          "field": "items[].final_check_date",
+          "note": "最终验收日期(BF-258 3-1 补声明;空白日期归一 null,allow_null)"
+        },
+        {
+          "field": "items[].contract_type",
+          "note": "类型(tender_procurement/service/information_construction/direct_procurement,默认 tender_procurement)"
+        },
+        {
+          "field": "items[].contract_amount",
+          "note": "合同金额(元;非结算三态下为付款上限分母)"
+        },
+        {
+          "field": "items[].supplier_name",
+          "note": "合同供应商"
+        },
+        {
+          "field": "items[].contract_start_date",
+          "note": "合同开始日期"
+        },
+        {
+          "field": "items[].contract_end_date",
+          "note": "合同结束日期"
+        },
+        {
+          "field": "items[].contract_status",
+          "note": "合同状态:供货中/供货完成/到货验收/初步验收/结算中/结算完成/最终验收/项目结束(默认 purchasing;批量入口 ChoiceField 仅收前七态,后两态经单条 create/update 路径)"
+        }
+      ]
+    },
     "POST /api/v1/assets/contracts/{}/payment_record": {
       "path": [
         {

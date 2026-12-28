@@ -185,6 +185,42 @@ class ContractViewSet(
     batch_delete_serializer = ContractBatchDeleteSerializer
     batch_delete_service = ContractService.batch_delete_contract
 
+    # 【BF-258 补强2】补请求/响应 schema 声明,使 batch_create 进入 api-schema-baseline。
+    # 此前无 @extend_schema:基线缺 requestBody 且响应误声明泛型 envelope + $ref ContractDetail
+    # (drf-spectacular 对自定义 action 的默认猜测,与运行时 success_items 结构不符)。
+    # 信封由 core/envelope_schema.py::envelope_postprocessor 自动包裹(非信封 200 → {code,message,data}),
+    # 故此处只声明 data 层,勿手写 code/message/data 造成双层信封。
+    # fail_items.input_data 用 JSONField 松声明:经 BatchOperationMixin._normalize_input_data
+    # 递归归一后形状不固定(模型实例降级 pk 字符串/原始输入整条回写双路径),过紧声明反被 --check 卡。
+    # 【叠放顺序实证】@extend_schema 须置于 @action 之上(本文件 update_settlement_status :267 同型):
+    # DRF @action 会把被装饰函数包装成 Action 对象,若 @extend_schema 在其下则声明挂错对象而静默失效。
+    @extend_schema(
+        request=ContractBatchCreateSerializer,
+        responses={
+            200: inline_serializer(
+                "ContractBatchCreateResponse",
+                {
+                    "total": serializers.IntegerField(help_text="提交总条数"),
+                    "success_count": serializers.IntegerField(help_text="成功条数"),
+                    "fail_count": serializers.IntegerField(help_text="失败条数"),
+                    "success_items": ContractCreateSerializer(many=True, help_text="成功条目(含派生金额回显)"),
+                    "fail_items": serializers.ListField(
+                        child=inline_serializer(
+                            "ContractBatchCreateFailItem",
+                            {
+                                "index": serializers.IntegerField(help_text="失败条目在 items 中的下标"),
+                                "error_code": serializers.CharField(help_text="业务错误码(如 PAYMENT_EXCEEDS_CEILING)"),
+                                "error_message": serializers.CharField(help_text="错误描述"),
+                                "row_number": serializers.IntegerField(allow_null=True, help_text="Excel 行号(可空)"),
+                                "input_data": serializers.JSONField(help_text="原始输入(归一化后,形状不固定)"),
+                            },
+                        ),
+                        help_text="失败条目列表",
+                    ),
+                },
+            )
+        },
+    )
     @action(detail=False, methods=["post"], url_path="batch-create")
     def batch_create(self, request: Any) -> Response:
         serializer = ContractBatchCreateSerializer(data=request.data)

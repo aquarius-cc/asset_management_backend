@@ -3695,6 +3695,26 @@
                 "tags": [
                     "v1"
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ContractBatchCreateRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ContractBatchCreateRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ContractBatchCreateRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
                 "security": [
                     {
                         "BearerAuth": []
@@ -3716,7 +3736,7 @@
                                             "example": "查询成功"
                                         },
                                         "data": {
-                                            "$ref": "#/components/schemas/ContractDetail"
+                                            "$ref": "#/components/schemas/ContractBatchCreateResponse"
                                         }
                                     },
                                     "x-envelope": true
@@ -18556,6 +18576,193 @@
                         "description": "损坏的详细描述"
                     }
                 }
+            },
+            "ContractBatchCreateFailItem": {
+                "type": "object",
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "description": "失败条目在 items 中的下标"
+                    },
+                    "error_code": {
+                        "type": "string",
+                        "description": "业务错误码(如 PAYMENT_EXCEEDS_CEILING)"
+                    },
+                    "error_message": {
+                        "type": "string",
+                        "description": "错误描述"
+                    },
+                    "row_number": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Excel 行号(可空)"
+                    },
+                    "input_data": {
+                        "description": "原始输入(归一化后,形状不固定)"
+                    }
+                },
+                "required": [
+                    "error_code",
+                    "error_message",
+                    "index",
+                    "input_data",
+                    "row_number"
+                ]
+            },
+            "ContractBatchCreateItemRequest": {
+                "type": "object",
+                "description": "【新增】单条合同批量创建数据校验",
+                "properties": {
+                    "row_number": {
+                        "type": "integer",
+                        "description": "Excel 行号"
+                    },
+                    "contract_code": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "合同编码",
+                        "maxLength": 20
+                    },
+                    "contract_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "合同名称",
+                        "maxLength": 100
+                    },
+                    "amount_paid": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,10}(?:\\.\\d{0,2})?$",
+                        "description": "期初已付金额(保存时转为一条已通过的付款记录)"
+                    },
+                    "settlemented_price": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,10}(?:\\.\\d{0,2})?$",
+                        "nullable": true,
+                        "description": "最终结算金额(元)"
+                    },
+                    "initial_check_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "description": "初步验收日期"
+                    },
+                    "final_check_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "description": "最终验收日期"
+                    },
+                    "contract_type": {
+                        "enum": [
+                            "tender_procurement",
+                            "service",
+                            "information_construction",
+                            "direct_procurement"
+                        ],
+                        "type": "string",
+                        "x-spec-enum-id": "9e49213b738d0c80",
+                        "default": "tender_procurement",
+                        "description": "合同类型\n\n* `tender_procurement` - 招标采购合同\n* `service` - 服务合同\n* `information_construction` - 信息化建设合同\n* `direct_procurement` - 直接采购合同"
+                    },
+                    "contract_amount": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,10}(?:\\.\\d{0,2})?$",
+                        "writeOnly": true,
+                        "description": "合同金额"
+                    },
+                    "supplier_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "合同供应商",
+                        "maxLength": 100
+                    },
+                    "contract_start_date": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "合同开始日期"
+                    },
+                    "contract_end_date": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "合同结束日期"
+                    },
+                    "contract_status": {
+                        "enum": [
+                            "purchasing",
+                            "purchase_finished",
+                            "receive_check",
+                            "initial_check",
+                            "project_settlement",
+                            "settlement_done",
+                            "final_check",
+                            "project_finished"
+                        ],
+                        "type": "string",
+                        "x-spec-enum-id": "0d76f2446cd728e0",
+                        "default": "purchasing",
+                        "description": "合同状态\n\n* `purchasing` - 供货中\n* `purchase_finished` - 供货完成\n* `receive_check` - 到货验收\n* `initial_check` - 初步验收\n* `project_settlement` - 结算中\n* `settlement_done` - 结算完成\n* `final_check` - 最终验收\n* `project_finished` - 项目结束"
+                    }
+                },
+                "required": [
+                    "contract_code",
+                    "contract_name"
+                ]
+            },
+            "ContractBatchCreateRequest": {
+                "type": "object",
+                "description": "【新增】批量创建合同请求校验",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ContractBatchCreateItemRequest"
+                        }
+                    }
+                },
+                "required": [
+                    "items"
+                ]
+            },
+            "ContractBatchCreateResponse": {
+                "type": "object",
+                "properties": {
+                    "total": {
+                        "type": "integer",
+                        "description": "提交总条数"
+                    },
+                    "success_count": {
+                        "type": "integer",
+                        "description": "成功条数"
+                    },
+                    "fail_count": {
+                        "type": "integer",
+                        "description": "失败条数"
+                    },
+                    "success_items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ContractCreate"
+                        },
+                        "description": "成功条目(含派生金额回显)"
+                    },
+                    "fail_items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ContractBatchCreateFailItem"
+                        },
+                        "description": "失败条目列表"
+                    }
+                },
+                "required": [
+                    "fail_count",
+                    "fail_items",
+                    "success_count",
+                    "success_items",
+                    "total"
+                ]
             },
             "ContractBatchPaymentRecordItemRequest": {
                 "type": "object",

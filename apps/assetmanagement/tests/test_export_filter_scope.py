@@ -364,3 +364,29 @@ def test_mixin_default_still_delegates(db):
             return ["row"]
 
     assert _Plain().get_export_queryset() == ["row"]
+
+
+# --------------------------------------------------------------------------
+# BF-268 误键反例：keyword 不被 Damaged SearchFilter 消费（锁死静默忽略即红）
+# --------------------------------------------------------------------------
+
+
+def test_damaged_export_keyword_key_not_consumed(db, damaged_asset, asset, employee):
+    """BF-268 误键反例：?keyword=NO-SUCH-NAME-XYZ → 导出 == 无参 pending 全集（非空）。
+
+    DamagedAssetViewSet 的 SearchFilter 只认 ``search``（damaged_asset_view.py:86
+    ``search_fields=["asset_recordcode__asset_name"]``），``keyword`` 被静默忽略。
+    用不命中词确保判别力：若 keyword 被消费则导出空集（与 :307-321 search=NO-SUCH
+    镜像），被忽略则导出 == pending 全集（非空）。两态可区分。
+    """
+    admin = _make_auth_user("bf268-dmg-kw", EmployeeRole.SYSTEM_ADMIN)
+    # 误键反例：keyword 不被消费 → 导出 == 无参 pending 全集
+    with_keyword = _viewset_with_query(
+        DamagedAssetViewSet, "/api/v1/damaged-assets/export/", admin, "keyword=NO-SUCH-NAME-XYZ"
+    )
+    without_params = _viewset_with_query(DamagedAssetViewSet, "/api/v1/damaged-assets/export/", admin)
+    kw_codes = _codes(with_keyword.get_export_queryset(), "asset_recordcode__asset_code")
+    plain_codes = _codes(without_params.get_export_queryset(), "asset_recordcode__asset_code")
+    # 误键被忽略 → 两集合相等且非空（若被消费则 kw_codes 为空集，与 plain_codes 不等）
+    assert kw_codes == plain_codes
+    assert len(kw_codes) > 0, "pending 全集应非空（夹具 damaged_asset 为 pending）"

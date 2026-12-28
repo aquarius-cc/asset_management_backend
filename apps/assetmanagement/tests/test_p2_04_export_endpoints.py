@@ -18,9 +18,10 @@ from openpyxl import load_workbook
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.assetmanagement.models import DamagedAsset, HardDiskSN
+from apps.assetmanagement.models import Asset, DamagedAsset, HardDiskSN
 from apps.assetmanagement.views.damaged_asset_view import DamagedAssetViewSet
 from apps.assetmanagement.views.hard_disk_sn_view import HardDiskSNViewSet
+from apps.authusermanagement.tests.factories import SuperUserFactory
 from apps.usermanagement.models import Employee, EmployeeRole
 from core.tests import TEST_PASSWORD
 
@@ -72,27 +73,30 @@ def _export_first_column(view_cls, url_name, user, sheet_name):
     return {row[0] for row in sheet.iter_rows(min_row=2, max_col=1, values_only=True) if row[0] is not None}
 
 
-def _export_column_by_header(view_cls, url_name, user, sheet_name, header):
+def _export_column_by_header(view_cls, url_name, user, sheet_name, header, query=""):
     """调用导出端点并按表头定位列, 返回该列非空单元格值列表(排除表头)。
 
     不硬编码列序号: 列序是导出配置的自由, 断言应绑定表头语义(M-04)。
+    query 可选: BF-268 HTTP 等值用例需带筛选参数导出(默认空串向后兼容)。
     """
     url = reverse(url_name)
-    request = APIRequestFactory().get(url)
+    request = APIRequestFactory().get(f"{url}?{query}" if query else url)
     force_authenticate(request, user=user)
     response = view_cls.as_view({"get": "export_excel"})(request)
     assert response.status_code == 200, getattr(response, "data", response.status_code)
     try:
         payload = b"".join(response.streaming_content)
+        total_count = response.headers.get("X-Export-Total-Count")
     finally:
         response.close()
     sheet = load_workbook(io.BytesIO(payload))[sheet_name]
     headers = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
     assert header in headers, f"表头 {header!r} 不在导出列 {headers} 中"
     idx = headers.index(header) + 1
-    return [
+    values = [
         row[0] for row in sheet.iter_rows(min_row=2, min_col=idx, max_col=idx, values_only=True) if row[0] is not None
     ]
+    return values, total_count
 
 
 # --------------------------------------------------------------------------
@@ -208,7 +212,7 @@ def test_damaged_export_damaged_date_cell_matches_db(damaged_asset):
     field 拼错为 damaged_asset_date 时该列恒空: 修复前必红(断言 len==1 失败)。
     """
     user = _make_user("exp-dmg-date", EmployeeRole.SYSTEM_ADMIN)
-    values = _export_column_by_header(
+    values, _total_count = _export_column_by_header(
         DamagedAssetViewSet, "damaged-assets-export-excel", user, "待报废资产", "损坏日期"
     )
     assert len(values) == 1
@@ -216,3 +220,91 @@ def test_damaged_export_damaged_date_cell_matches_db(damaged_asset):
     # openpyxl 写入 date 后回读为 datetime, 归一后再比较
     got_date = got.date() if isinstance(got, datetime) else got
     assert got_date == date(2024, 6, 1)  # conftest damaged_asset 夹具值
+
+
+# --------------------------------------------------------------------------
+# BF-268: HTTP 层精确行集等值（GET list vs GET export 同 query）
+# --------------------------------------------------------------------------
+
+
+class TestDamagedHttpRowSetEquivalence:
+    """BF-268 HTTP 等值用例：GET list（带 search）与 GET export（同 query）行集精确等值。
+
+    方案 ①：list results 的 asset_recordcode（pk 字符串）经 Asset.objects.filter(recordcode__in=...)
+    批量映射 asset_code，与 xlsx「资产编码」列（表头定位）作集合等值断言；
+    附带 X-Export-Total-Count == len(results)。
+    """
+
+    def test_damaged_export_search_query_rowset_matches_list(self, damaged_asset, asset, employee, storage, asset_type):
+        """search=<资产名片段> → 导出行集 == 列表可见行集（映射后精确等值）。
+
+        DamagedAssetViewSet search_fields=["asset_recordcode__asset_name"]，
+        search 命中时列表与导出应同口径。
+        BF-268: 用 SuperUserFactory（is_superuser 短路，绕过部门隔离）确保 list 与 export 同可见集。
+        """
+        su = SuperUserFactory.create(
+            auth_username="bf268-dmg-equiv-su", password=TEST_PASSWORD, auth_phone="13800268001"
+        )
+
+        # GET list（带 search）
+        list_url = reverse("damaged-assets-list")
+        list_request = APIRequestFactory().get(f"{list_url}?search={asset.asset_name}")
+        force_authenticate(list_request, user=su)
+        list_response = DamagedAssetViewSet.as_view({"get": "list"})(list_request)
+        assert list_response.status_code == 200
+        # 分页器响应形态：{code, message, data: {count, results}}（CustomPageNumberPagination:50-80）
+        list_data = list_response.data["data"]
+        list_results = list_data.get("results", [])
+        assert len(list_results) > 0, "search 命中应非空"
+
+        # 从 list results 提取 asset_recordcode（pk 字符串）并映射 asset_code
+        recordcodes = [r["asset_recordcode"] for r in list_results]
+        asset_code_map = dict(Asset.objects.filter(recordcode__in=recordcodes).values_list("recordcode", "asset_code"))
+        list_asset_codes = {asset_code_map.get(rc) for rc in recordcodes if rc in asset_code_map}
+
+        # GET export（同 query）
+        export_values, total_count = _export_column_by_header(
+            DamagedAssetViewSet,
+            "damaged-assets-export-excel",
+            su,
+            "待报废资产",
+            "资产编码",
+            query=f"search={asset.asset_name}",
+        )
+        export_asset_codes = set(export_values)
+
+        # 精确行集等值
+        assert export_asset_codes == list_asset_codes, f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
+        # X-Export-Total-Count == len(results)
+        assert total_count == str(len(list_results)), (
+            f"X-Export-Total-Count {total_count} != len(results) {len(list_results)}"
+        )
+
+    def test_damaged_export_no_query_returns_all_pending(self, damaged_asset, asset, employee, storage, asset_type):
+        """无 query → 导出 == pending 全集（基线对照，确保 search 用例的等值非偶然）。"""
+        su = SuperUserFactory.create(
+            auth_username="bf268-dmg-baseline-su", password=TEST_PASSWORD, auth_phone="13800268002"
+        )
+
+        # GET list（无 query）
+        list_url = reverse("damaged-assets-list")
+        list_request = APIRequestFactory().get(list_url)
+        force_authenticate(list_request, user=su)
+        list_response = DamagedAssetViewSet.as_view({"get": "list"})(list_request)
+        assert list_response.status_code == 200
+        # 分页器响应形态：{code, message, data: {count, results}}
+        list_results = list_response.data["data"].get("results", [])
+
+        # 映射 asset_code
+        recordcodes = [r["asset_recordcode"] for r in list_results]
+        asset_code_map = dict(Asset.objects.filter(recordcode__in=recordcodes).values_list("recordcode", "asset_code"))
+        list_asset_codes = {asset_code_map.get(rc) for rc in recordcodes if rc in asset_code_map}
+
+        # GET export（无 query）
+        export_values, total_count = _export_column_by_header(
+            DamagedAssetViewSet, "damaged-assets-export-excel", su, "待报废资产", "资产编码"
+        )
+        export_asset_codes = set(export_values)
+
+        assert export_asset_codes == list_asset_codes
+        assert total_count == str(len(list_results))

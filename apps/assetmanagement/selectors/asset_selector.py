@@ -215,7 +215,7 @@ class AssetSelector:
             asset_name: 资产名称(模糊匹配)
             asset_specification: 资产规格(模糊匹配)
             asset_brand: 资产品牌(模糊匹配)
-            asset_contract_code: 合同编码(精确匹配)
+            asset_contract_code: 合同编码(模糊匹配)
             asset_contract_name: 合同名称(模糊匹配)
             user: 操作人,用于行级部门范围隔离(B12 必填)
 

@@ -11,7 +11,11 @@ from django.http import QueryDict
 from django.urls import reverse
 from rest_framework import status
 
-from apps.assetmanagement.views.dashboard_view import _parse_int_param
+from apps.assetmanagement.selectors.dashboard_selector import MAX_TREND_SPAN_DAYS
+from apps.assetmanagement.views.dashboard_view import (
+    DAYS_WINDOW_UPPER,
+    _parse_int_param,
+)
 
 
 @pytest.fixture
@@ -436,7 +440,12 @@ class TestDashboardSchemaDeclaredParameters:
     """
 
     @staticmethod
-    def _baseline_params(operation_id_fragment: str) -> set[str]:
+    def _baseline_parameters(operation_id_fragment: str) -> list[dict[str, object]]:
+        """返回基线中 operationId 含给定片段的 operation 的完整参数对象列表。
+
+        【BF-271 R2】自 _baseline_params 拆出（DR-1）：参数名集合与描述数值锁
+        共用同一次基线遍历，避免两份路径解析/遍历复制。
+        """
         import json
         from pathlib import Path
 
@@ -459,13 +468,13 @@ class TestDashboardSchemaDeclaredParameters:
         assert backend_root is not None, "未能从测试文件向上定位含 manage.py + api-schema-baseline.json 的后端根目录"
         baseline_path = backend_root / "api-schema-baseline.json"
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        found: set[str] = set()
+        found: list[dict[str, object]] = []
 
         def walk(node: object) -> None:
             if isinstance(node, dict):
                 oid = str(node.get("operationId", ""))
                 if operation_id_fragment in oid:
-                    found.update(p["name"] for p in node.get("parameters", []) if isinstance(p, dict) and "name" in p)
+                    found.extend(p for p in node.get("parameters", []) if isinstance(p, dict) and "name" in p)
                 for value in node.values():
                     walk(value)
             elif isinstance(node, list):
@@ -474,6 +483,13 @@ class TestDashboardSchemaDeclaredParameters:
 
         walk(baseline)
         return found
+
+    @staticmethod
+    def _baseline_params(operation_id_fragment: str) -> set[str]:
+        """基线中该 operation 的参数名集合（_baseline_parameters 派生，DR-1）。"""
+        return {
+            str(p["name"]) for p in TestDashboardSchemaDeclaredParameters._baseline_parameters(operation_id_fragment)
+        }
 
     def test_trend_declares_date_range_and_days(self) -> None:
         """trend 基线声明 start_date/end_date/days 三参数（与 _parse_trend_date_range 单源对齐）"""
@@ -487,3 +503,17 @@ class TestDashboardSchemaDeclaredParameters:
         """零参数端点（overview/type_distribution 等）仍无 parameters 键——防误注入"""
         assert self._baseline_params("v1_dashboard_overview") == set()
         assert self._baseline_params("v1_dashboard_type_distribution") == set()
+
+    def test_trend_description_bounds_match_runtime(self) -> None:
+        """【BF-271 R2】trend 参数描述边界数值与运行时钳位常量一致（基线直证，不硬编码）。
+
+        断言源 = 运行时权威常量：MAX_TREND_SPAN_DAYS（selector，日期跨度 400 阈值
+        同源）、DAYS_WINDOW_UPPER（view，_parse_int_param 钳位）。声明面若与常量
+        脱节（如回退手写 365/30 字面量）即红。
+        """
+        by_name = {
+            str(p["name"]): str(p.get("description", "")) for p in self._baseline_parameters("v1_dashboard_trend")
+        }
+        assert f"跨度 ≤{MAX_TREND_SPAN_DAYS} 天" in by_name["start_date"], by_name["start_date"]
+        assert f"跨度 ≤{MAX_TREND_SPAN_DAYS} 天" in by_name["end_date"], by_name["end_date"]
+        assert f"上限 {DAYS_WINDOW_UPPER}" in by_name["days"], by_name["days"]

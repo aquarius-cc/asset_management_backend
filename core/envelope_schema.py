@@ -26,7 +26,7 @@ ENVELOPE_EXT_NAME = "x-envelope"
 _JSON_REF = re.compile(r"^#/components/schemas/")
 _COMPONENT_NAME = re.compile(r"^#/components/schemas/(?P<name>.+)$")
 
-# NON_JSON 端点（OP-09 阶段 0 机械分类实测 15 条）：响应媒体为 xlsx/png 等，
+# NON_JSON 端点（OP-09 阶段 0 机械分类 15 条 + BF-259 补登 qr-code-image = 16 条）：响应媒体为 xlsx/png 等，
 # 信封谓词对 application/json 生效，这些端点根本不走 JSON 信封；名单显式防呆，
 # 阻止未来形态漂移把它们误判包裹。
 NON_ENVELOPE_OPERATIONS = frozenset(

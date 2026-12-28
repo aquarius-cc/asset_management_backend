@@ -28,6 +28,12 @@ from utils.response_utils import error_response, success_response
 # AI_REVIEW_NEEDED: regex validation required
 _STRICT_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
+# 【BF-271 R2】days/limit 参数运行时钳位口径单源（与 _parse_int_param 调用点共用，声明与运行时同值）
+DAYS_WINDOW_DEFAULT = 30
+DAYS_WINDOW_UPPER = 365
+LIMIT_DEFAULT = 10
+LIMIT_UPPER = 100
+
 
 def _parse_strict_date(raw: str, param_name: str) -> date:
     """严格解析 YYYY-MM-DD:拒空值/紧凑格式/非法日历日,非法抛 ValueError。"""
@@ -66,12 +72,12 @@ def _limit_parameter() -> OpenApiParameter:
         type=OpenApiTypes.INT,
         location=OpenApiParameter.QUERY,
         required=False,
-        default=10,
-        description="返回条数上限（默认 10，运行时上限 100）",
+        default=LIMIT_DEFAULT,
+        description=f"返回条数上限（默认 {LIMIT_DEFAULT}，运行时上限 {LIMIT_UPPER}）",
     )
 
 
-def _days_parameter(default: int = 30, upper: int = 365) -> OpenApiParameter:
+def _days_parameter(default: int = DAYS_WINDOW_DEFAULT, upper: int = DAYS_WINDOW_UPPER) -> OpenApiParameter:
     """天数类 action 共用的 days 查询参数声明（DR-1：单一构造点）。
 
     【BF-261 5-7】参数集与 _parse_int_param 调用点单源对齐（default/upper 同值），
@@ -113,8 +119,8 @@ def _trend_date_parameters() -> list[OpenApiParameter]:
             type=OpenApiTypes.INT,
             location=OpenApiParameter.QUERY,
             required=False,
-            default=30,
-            description="天数窗口（默认 30，运行时上限 365；start_date/end_date 缺席时生效）",
+            default=DAYS_WINDOW_DEFAULT,
+            description=f"天数窗口（默认 {DAYS_WINDOW_DEFAULT}，运行时上限 {DAYS_WINDOW_UPPER}；start_date/end_date 缺席时生效）",
         ),
     ]
 
@@ -167,7 +173,7 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
     )
     @action(detail=False, methods=["get"])
     def recent_out_assets(self, request: Any) -> Response:
-        limit = _parse_int_param(request.query_params, "limit", 10, 100)
+        limit = _parse_int_param(request.query_params, "limit", LIMIT_DEFAULT, LIMIT_UPPER)
         result = DashboardSelector.get_recent_out_assets(request.user, limit=limit)
         return success_response(data=result)
 
@@ -177,7 +183,7 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
     )
     @action(detail=False, methods=["get"], url_path="recent_recycle_assets")
     def recent_recycle_assets(self, request: Any) -> Response:
-        limit = _parse_int_param(request.query_params, "limit", 10, 100)
+        limit = _parse_int_param(request.query_params, "limit", LIMIT_DEFAULT, LIMIT_UPPER)
         result = DashboardSelector.get_recent_recycle_assets(request.user, limit=limit)
         return success_response(data=result)
 
@@ -198,7 +204,7 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
                 request.user, start_date=start.isoformat(), end_date=end.isoformat()
             )
         else:
-            days = _parse_int_param(request.query_params, "days", 30, 365)
+            days = _parse_int_param(request.query_params, "days", DAYS_WINDOW_DEFAULT, DAYS_WINDOW_UPPER)
             result = DashboardSelector.get_asset_trend(request.user, days=days)
         return success_response(data=result)
 
@@ -218,7 +224,7 @@ class DashboardViewSet(LoggingMixin, viewsets.ViewSet):
     )
     @action(detail=False, methods=["get"], url_path="expiring_assets")
     def expiring_assets(self, request: Any) -> Response:
-        days = _parse_int_param(request.query_params, "days", 30, 365)
+        days = _parse_int_param(request.query_params, "days", DAYS_WINDOW_DEFAULT, DAYS_WINDOW_UPPER)
         result = DashboardSelector.get_expiring_assets(request.user, days=days)
         return success_response(data=result)
 

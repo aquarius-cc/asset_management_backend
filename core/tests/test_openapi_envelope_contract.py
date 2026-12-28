@@ -114,6 +114,31 @@ def test_non_json_operations_untouched(api_schema: dict[str, Any]) -> None:
             assert not _schema_is_envelope(media_schema, _components(api_schema)), f"{oid} 非信封名单端点被包裹"
 
 
+def test_non_json_2xx_operations_match_registered_list(api_schema: dict[str, Any]) -> None:
+    """【BF-271 R1】反向集合等值锁：schema 实测非 JSON 2xx 集合 == NON_ENVELOPE_OPERATIONS 名单。
+
+    与 test_non_json_operations_untouched（名单→schema 单向）互为反向（schema→名单）：
+    未来新端点声明非 JSON 媒体而未入名单（漏登，信封谓词对其失效无防呆）或
+    名单端点媒体已变 JSON（多登，名单失真）均判红。差集双向输出便于定位。
+    """
+    actual: set[str] = set()
+    for _, op in _iter_operations(api_schema):
+        oid = str(op.get("operationId", ""))
+        for code_str, response in op.get("responses", {}).items():
+            if not code_str.isdigit() or not 200 <= int(code_str) <= 299:
+                continue
+            content = response.get("content") or {}
+            if not isinstance(content, dict):
+                continue
+            if any(media != "application/json" for media in content):
+                actual.add(oid)
+                break
+    missing = actual - NON_ENVELOPE_OPERATIONS  # 漏登：非 JSON 媒体但名单缺席
+    stale = NON_ENVELOPE_OPERATIONS - actual  # 多登：名单在列但 schema 已无非 JSON 2xx
+    assert not missing, f"非 JSON 2xx 端点漏登 NON_ENVELOPE_OPERATIONS：{sorted(missing)}"
+    assert not stale, f"NON_ENVELOPE_OPERATIONS 多登（schema 已无非 JSON 2xx 响应）：{sorted(stale)}"
+
+
 def test_no_body_operations_preserved(api_schema: dict[str, Any]) -> None:
     by_oid = {str(op.get("operationId", "")): op for _, op in _iter_operations(api_schema)}
     for oid in ENVELOPE_NO_BODY_OPERATIONS:

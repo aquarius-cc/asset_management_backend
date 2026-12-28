@@ -721,11 +721,11 @@
       "query": [
         {
           "field": "start_date",
-          "note": "起始日期（YYYY-MM-DD，与 end_date 同时传入；跨度 ≤365 天）"
+          "note": "起始日期（YYYY-MM-DD，与 end_date 同时传入；跨度 ≤366 天）"
         },
         {
           "field": "end_date",
-          "note": "结束日期（YYYY-MM-DD，与 start_date 同时传入；跨度 ≤365 天）"
+          "note": "结束日期（YYYY-MM-DD，与 start_date 同时传入；跨度 ≤366 天）"
         },
         {
           "field": "days",

@@ -200,6 +200,35 @@ def test_pagination_params_declared_on_all_three(api_schema):
         assert PAGINATION_PARAMS <= _param_names(api_schema, url), url
 
 
+# ------------------------------------------------------------------ BF-271 R3：同名参数异语义描述锁
+
+
+def _param_descriptions(schema, url, method="get"):
+    return {p["name"]: p.get("description", "") for p in schema["paths"][url][method].get("parameters", [])}
+
+
+def test_search_available_contract_code_description_fuzzy(api_schema):
+    """【BF-271 R3】search_available 的 asset_contract_code 描述须为模糊匹配（运行时 icontains）。
+
+    运行时权威源 = asset_selector.get_available_assets（:240-242 icontains，
+    【修复】注释留痕）；声明若回落共享表精确匹配长描述即失真（OS-9 同名
+    参数异语义须分别如实）。
+    """
+    desc = _param_descriptions(api_schema, SEARCH_AVAILABLE_URL)["asset_contract_code"]
+    assert "模糊匹配" in desc, f"search_available asset_contract_code 描述缺模糊匹配：{desc}"
+    assert "精确匹配" not in desc, f"search_available asset_contract_code 描述残留精确匹配：{desc}"
+
+
+def test_combine_search_contract_code_description_exact(api_schema):
+    """【BF-271 R3】combine_search 的 asset_contract_code 描述须保持精确匹配（recordcode 转换）。
+
+    运行时权威源 = combine_search_params.EXACT_FILTER_KEYS + _apply_exact_filters
+    （recordcode FK 转换分支）；与 search_available 同名异语义，两向锁防单源漂移。
+    """
+    desc = _param_descriptions(api_schema, COMBINE_SEARCH_URL)["asset_contract_code"]
+    assert "精确匹配" in desc, f"combine_search asset_contract_code 描述缺精确匹配：{desc}"
+
+
 # ------------------------------------------------------------------ 批次5/5-5+5-6：列表与 get_asset_by_name
 
 

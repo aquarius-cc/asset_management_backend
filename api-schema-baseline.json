@@ -2237,7 +2237,7 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "合同编码（精确匹配，contract_code 转 FK recordcode；与 asset_contract 模糊语义不同，两键并存不互斥）"
+                        "description": "合同编码（模糊匹配）"
                     },
                     {
                         "in": "query",

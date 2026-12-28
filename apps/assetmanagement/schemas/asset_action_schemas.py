@@ -61,19 +61,32 @@ _PARAM_DESCRIPTIONS: dict[str, str] = {
     "contract_code": "合同编码（精确匹配）",
 }
 
+#: 【BF-271 R3】search_available per-action 描述覆盖表（OS-9：同名参数异语义分别声明）。
+#: 运行时权威源 = asset_selector.get_available_assets（6 键全部 icontains，:232-244）。
+#: 仅列与共享表语义不同的键；asset_code 文本与共享表一致，显式登记防表演进漂移。
+_SEARCH_AVAILABLE_PARAM_OVERRIDES: dict[str, str] = {
+    "asset_code": "资产编码（模糊匹配）",
+    "asset_contract_code": "合同编码（模糊匹配）",
+}
 
-def _query_param(name: str, *, enum: Sequence[str] | None = None) -> OpenApiParameter:
+
+def _query_param(name: str, *, enum: Sequence[str] | None = None, description: str | None = None) -> OpenApiParameter:
     """构造单个可选 query 参数声明（描述缺失时回落参数名，防 KeyError 静默）。
 
     enum 显式传入时产出 OpenAPI enum 数组（如单值 asset_current_status 引
     Asset.AssetStatus.values）；省略时 spectacular 只产裸 string（实测：裸 STR
     声明不自动带 enum，与 filter_backends 自动发现的 ChoiceField 路径不同）。
+
+    【BF-271 R3】description 显式传入时优先（per-action 语义覆盖，如
+    search_available 的 asset_contract_code 运行时为 icontains 模糊，
+    与 _PARAM_DESCRIPTIONS 共享的 combine_search 精确语义不同），
+    否则回落共享表 _PARAM_DESCRIPTIONS.get(name, name)。
     """
     return OpenApiParameter(
         name=name,
         type=OpenApiTypes.STR,
         location=OpenApiParameter.QUERY,
-        description=_PARAM_DESCRIPTIONS.get(name, name),
+        description=description if description is not None else _PARAM_DESCRIPTIONS.get(name, name),
         required=False,
         enum=list(enum) if enum is not None else None,
     )
@@ -108,11 +121,21 @@ def build_search_schema() -> dict[str, Any]:
 
 
 def build_search_available_schema() -> dict[str, Any]:
-    """search_available 的 @extend_schema 参数包（6 个手工消费键，Selector get_available_assets）。"""
+    """search_available 的 @extend_schema 参数包（6 个手工消费键，Selector get_available_assets）。
+
+    【BF-271 R3】asset_contract_code 显式覆盖为模糊匹配描述——运行时
+    asset_selector.get_available_assets 对 6 键全部 icontains（:232-244），
+    与 combine_search 的 asset_contract_code 精确匹配（recordcode 转换）
+    同名异语义，须分别如实声明（OS-9）。asset_code 覆盖文本与
+    _PARAM_DESCRIPTIONS 相同（显式化防共享表演进漂移），零基线文本变化。
+    """
     return {
         "filters": False,
         "parameters": [
-            _query_param(name)
+            _query_param(
+                name,
+                description=_SEARCH_AVAILABLE_PARAM_OVERRIDES.get(name),
+            )
             for name in (
                 "asset_code",
                 "asset_name",

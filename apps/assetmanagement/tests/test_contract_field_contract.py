@@ -36,6 +36,7 @@ from apps.assetmanagement.serializers import (
     ContractCreateSerializer,
 )
 
+
 # ========== 层1: golden 键集(与源码逐键核对定稿, 2026-12-28) ==========
 
 # batch_serializers.py:28-77 ContractBatchCreateItemSerializer 全部声明键(13)

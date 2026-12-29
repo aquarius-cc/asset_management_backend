@@ -13,7 +13,8 @@ from typing import Any
 from django.core.cache import cache
 from rest_framework.throttling import AnonRateThrottle
 
-from core.pii import mask_login_identifier
+from core.error_reporting import exception_type
+from core.pii import mask_ip, mask_login_identifier
 from core.request_context import RequestContextMiddleware
 
 
@@ -32,7 +33,8 @@ def _extract_login_username(request: Any, owner: str) -> str:
         if hasattr(request, "data"):
             username = request.data.get("auth_username", "")
     except Exception as exc:
-        logger.warning("%s: 无法读取请求数据: %s", owner, exc)
+        # 【BF-261 R9】改记 exception_type（禁 str(exc) 回显请求体）；A5/OC-3 硬防线
+        logger.warning("%s: 无法读取请求数据: %s", owner, exception_type(exc))
     return username or "anonymous"
 
 
@@ -116,9 +118,9 @@ class LoginLockoutThrottle(AnonRateThrottle):
         fail_key = _fail_key(username, request)
         fail_count = cache.get(fail_key, 0)
         if fail_count >= self.LOCKOUT_THRESHOLD:
-            # 【BF-261 7-5】username 可为手机号（backends.py 三条件登录），日志前掩码；
-            # 缓存键 _fail_key 仍用原始 username（业务语义不变）
-            logger.warning(f"登录锁定: {mask_login_identifier(username)}@{ip} 已失败 {fail_count} 次,锁定中")
+            # 【BF-261 7-5/R6】username 可为手机号（backends.py 三条件登录），日志前掩码；
+            # IP 属 PII，经 mask_ip 掩码（IPv4 前两段保留）；缓存键 _fail_key 仍用原始值（业务语义不变）
+            logger.warning(f"登录锁定: {mask_login_identifier(username)}@{mask_ip(ip)} 已失败 {fail_count} 次,锁定中")
             return False
         return super().allow_request(request, view)
 
@@ -136,7 +138,8 @@ class LoginLockoutThrottle(AnonRateThrottle):
             try:
                 return cache.incr(fail_key)
             except ValueError:
-                logger.warning("登录失败计数键过期竞态，重试种入: %s", fail_key)
+                # 【BF-261 R5】删 fail_key 输出（含明文 username+IP），改固定文案
+                logger.warning("登录失败计数键过期竞态，重试种入")
         return 1
 
     def record_failure(self, request: Any, view: Any) -> None:
@@ -148,8 +151,10 @@ class LoginLockoutThrottle(AnonRateThrottle):
         # 滚动窗口: 每次失败刷新 15 分钟过期（复刻原 set 刷新 TTL 语义）
         cache.touch(fail_key, self.LOCKOUT_DURATION)
         if count >= self.LOCKOUT_THRESHOLD:
-            # 【BF-261 7-5】同上：日志掩码，计数键不变
-            logger.warning(f"登录锁定触发: {mask_login_identifier(username)}@{ip} 连续失败 {count} 次,锁定 15 分钟")
+            # 【BF-261 7-5/R6】同上：日志掩码 username+IP，计数键不变
+            logger.warning(
+                f"登录锁定触发: {mask_login_identifier(username)}@{mask_ip(ip)} 连续失败 {count} 次,锁定 15 分钟"
+            )
 
     def record_success(self, request: Any, view: Any) -> None:
         """登录成功时调用(仅清当前 IP 桶,【M-48】不误删其他 IP 的失败计数)"""

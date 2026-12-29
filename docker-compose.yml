@@ -41,6 +41,11 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       # 应用缓存（登录锁定/限流/部门后代缓存，DB 1 与通道层 DB 0 隔离；缺省 dev，prod override 强制显式注入）
       - REDIS_CACHE_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/1
+      # 【BF-267】生产可查性 fail-closed：SENTRY_DSN 或 LOG_STACK_FRAMES 至少配置一项，
+      # 否则 production settings 拒绝启动（base 单独使用且均未设时仍被拒绝——设计行为）
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - LOG_STACK_FRAMES=${LOG_STACK_FRAMES:-false}
+      - DJANGO_ENVIRONMENT=${DJANGO_ENVIRONMENT:-production}
     volumes:
       # 静态文件挂载
       - static_volume:/app/staticfiles

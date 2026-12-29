@@ -38,6 +38,9 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - REDIS_CACHE_URL=${REDIS_CACHE_URL:?REDIS_CACHE_URL required (set in .env)}
       - SENTRY_DSN=${SENTRY_DSN:-}
+      # 【BF-267】生产可查性 fail-closed：SENTRY_DSN 或 LOG_STACK_FRAMES 至少配置一项
+      - LOG_STACK_FRAMES=${LOG_STACK_FRAMES:-false}
+      - DJANGO_ENVIRONMENT=${DJANGO_ENVIRONMENT:-production}
       - APP_VERSION=${APP_VERSION:-unknown}
       # M-2 超管依赖透传：未设置时为空串（entrypoint 条件无变化），设定时自动创建
       - DJANGO_SUPERUSER_USERNAME=${DJANGO_SUPERUSER_USERNAME:-}

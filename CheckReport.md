@@ -12,8 +12,8 @@
 | 组件 | 技术 | 版本 |
 |------|------|------|
 | 语言 | Python | 3.12+ |
-| Web框架 | Django | 6.0.8 |
-| REST框架 | Django REST Framework | 3.17.2 |
+| Web框架 | Django | 6.0.11 |
+| REST框架 | Django REST Framework | 3.18.3 |
 | 数据库 | PostgreSQL | 16 |
 | 认证 | JWT (SimpleJWT) | 5.5.1 |
 | API文档 | drf-spectacular | 0.29.0 |

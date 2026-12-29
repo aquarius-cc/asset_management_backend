@@ -3,16 +3,18 @@
 # 【易错点】更新版本时必须同步测试，避免依赖冲突
 
 # Django 核心框架
-# 版本说明：Django 6.0.8 - 覆盖 pip-audit 所列全部 advisory 的修复线，亦为
-# PyPI 上 6.0.x 的最高补丁（BF-067 §三-6，2026-09-30）。
+# 版本说明：Django 6.0.11 - 上游 advisory DB 新披露 16 条 GHSA 的安全修复线
+# 最高补丁（5.2.20/6.0.11/6.1.4 三档，CI run 52434175523 pip-audit 日志逐条
+# 直证；本地 OSV 15 条经 ranges 逐条核验交叉印证，差 1 条系本地通道未复现），
+# PyPI JSON API 核实存在（BF-272，2026-12-29）。
 # 【易错点，勿再犯】曾误钉 6.0.9：docs.djangoproject.com 的 6.0 发布索引页
 # 列有 6.0.9，但 PyPI 无该发行版（/pypi/Django/6.0.9/json 返回 404），
 # 导致 pip install 硬失败、CI 四个 job 的安装步骤全红。查版本存在性一律以
 # PyPI 为准，勿以文档索引页为据。6.0 为功能版本非 LTS，待 6.2 LTS 发布后
-# 另行评估；Django 6.1.1 已是更高版本但属另一功能版本线，不在本批范围。
+# 另行评估；Django 6.1.x 属另一功能版本线，不在本批范围。
 # 钉版方向承接 A-16「锁文件匹配实际运行环境」，不变（详见
 # Rules_Fiels/Duplicate_Codes/complete-patterns.md）
-Django==6.0.8
+Django==6.0.11
 
 # Django REST Framework
 # 版本说明：DRF 3.18.3 - 3.18.x 最新稳定补丁（3.18.2 含三处安全修复：

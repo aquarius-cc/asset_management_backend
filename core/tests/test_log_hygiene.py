@@ -25,11 +25,10 @@ from django.test import TestCase
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # 文件相对路径 → 允许的 message 级 str(exc) 出现次数（登记下批，修完清空）
+# 【BF-261 第 3 步】throttles.py:35 与 notification_service.py:145 已修（exception_type），
+# 收敛为仅 feishu webhook 一条（本批不动该文件）。
 EXC_MSG_ALLOWLIST: dict[str, int] = {
-    "core/throttles.py": 1,  # :34  惰性 "%s" + exc
-    # BF-208 守卫落盘时新发现 2 处（方案基线外），同批登记下批修
     "docker/feishu-webhook/app.py": 1,  # :188 惰性 "%s" + err
-    "apps/notification/services/notification_service.py": 1,  # :133 死信日志惰性 %s + e
 }
 
 _EXCLUDED_PARTS = frozenset({"tests", "migrations", "docs"})

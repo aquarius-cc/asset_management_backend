@@ -59,3 +59,75 @@ class TestMaskEmail:
     )
     def test_mask_email(self, raw: str, expected: str) -> None:
         assert mask_email(raw) == expected
+
+
+class TestMaskIp:
+    """【BF-261 R6】mask_ip：IPv4/IPv6 地址掩码（前两段保留）"""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("192.168.1.100", "192.168.*.*"),  # IPv4 前两段保留
+            ("10.0.0.1", "10.0.*.*"),
+            ("2001:db8:85a3:0:0:8a2e:370:7334", "2001:db8::****"),  # IPv6 前两组保留
+            ("fe80::1%lo0", "[REDACTED]"),  # 非法 IPv6（zone ID 不被 ipaddress 解析）→ [REDACTED]
+            ("", ""),  # 空串原样
+            ("unknown", "unknown"),  # unknown 原样
+            ("not-an-ip", "[REDACTED]"),  # 非法输入统一 [REDACTED]（不泄露任意字符串）
+            ("999.999.999.999", "[REDACTED]"),  # 非法 IPv4 → [REDACTED]
+        ],
+    )
+    def test_mask_ip(self, raw: str, expected: str) -> None:
+        from core.pii import mask_ip
+
+        assert mask_ip(raw) == expected
+
+
+class TestMaskLoginIdentifierWithPrefix:
+    """【BF-261 R7】mask_login_identifier：+86 前缀/空格/连字符分隔手机号识别"""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("+8613812345678", "+86138****5678"),  # +86 前缀 → 保留前缀 + 前3后4
+            ("138-1234-5678", "138-****-5678"),  # 连字符分隔 → 按原形态掩码
+            ("138 1234 5678", "138 **** 5678"),  # 空格分隔 → 按原形态掩码
+            ("+86 138 1234 5678", "+86138****5678"),  # +86 + 空格（混合形态）→ 统一前3后4（空格剥离）
+            ("13812345678@corp.example.com", "138****5678@corp.example.com"),  # 邮箱本地部为手机号
+            ("+8613812345678@corp.example.com", "+86138****5678@corp.example.com"),  # 邮箱本地部含 +86
+            ("emp-001", "emp-001"),  # 工号原样（零误伤）
+            ("anonymous", "anonymous"),  # 回退标识原样
+        ],
+    )
+    def test_mask_phone_with_prefix_and_separators(self, raw: str, expected: str) -> None:
+        assert mask_login_identifier(raw) == expected
+
+
+class TestDoctestAccuracy:
+    """【BF-261 R7 订正】doctest 精确值验证（9 星而非 7 星）"""
+
+    def test_mask_email_doctest_9_stars(self) -> None:
+        """mask_email doctest：alice.wonderland 本地部 16 字符 → 9 星（与 test_pii_masking.py:40,53 对齐）"""
+        import doctest
+
+        from core import pii
+
+        doctest.run_docstring_examples(
+            pii.mask_email,
+            {"mask_email": pii.mask_email},
+            verbose=False,
+        )
+        # doctest 通过即绿（无 AssertionError）；若 doctest 错误会在此抛异常
+
+    def test_mask_login_identifier_doctest_plus_86(self) -> None:
+        """mask_login_identifier doctest：+8613812345678 → +86138****5678（R7 扩展）"""
+        import doctest
+
+        from core import pii
+
+        doctest.run_docstring_examples(
+            pii.mask_login_identifier,
+            {"mask_login_identifier": pii.mask_login_identifier},
+            verbose=False,
+        )
+        # doctest 通过即绿

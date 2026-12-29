@@ -18,6 +18,7 @@ from django.db import transaction
 from apps.notification.models import Notification
 from core.error_reporting import exception_type
 from core.metrics import NOTIFICATION_DEAD_LETTER
+from core.pii import mask_login_identifier
 from utils.datetime_utils import isoformat_cst
 
 
@@ -135,14 +136,14 @@ def _persist_individually(
                         "NOTIFICATION_DEAD_LETTER 通知持久化失败(死信,请人工补偿): "
                         "recipient=%s type=%s title=%s "
                         "message=%s priority=%s related_asset_code=%s related_url=%s: %s",
-                        recipient_jobcode,
+                        mask_login_identifier(recipient_jobcode),
                         notification_type,
                         title,
                         message,
                         priority,
                         related_asset_code,
                         related_url,
-                        e,
+                        exception_type(e),  # 【BF-261 R8】str(e) 改 exception_type（A5/OC-3 硬防线）
                     )
     return saved
 

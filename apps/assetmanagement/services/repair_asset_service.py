@@ -31,6 +31,7 @@ from apps.usermanagement.models import Employee
 from apps.usermanagement.selectors import EmployeeSelector
 from core.exceptions import AppValidationError, re_raise_or_map_integrity_error
 from core.locks import lock_row_or_409
+from core.pii import mask_login_identifier
 
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ class RepairAssetService:
         # Selector 显式条件冗余），零行为变更；IntegrityError :241-249 兜底保留为
         # 「软删 in_progress 占用唯一槽位」有意边界（uniq_active_repair_per_asset 条件不含 is_deleted）。
         if RepairAssetSelector.has_in_progress_repair(asset):
-            logger.warning(f"重复送修被拒绝: asset={asset_code}, operator={operator_jobcode}")
+            logger.warning(f"重复送修被拒绝: asset={asset_code}, operator={mask_login_identifier(operator_jobcode)}")
             raise AppValidationError(
                 detail=f"资产 {asset_code} 已有进行中的维修记录,不可重复送修",
                 error_code="DUPLICATE_REPAIR_IN_PROGRESS",
@@ -272,9 +273,8 @@ class RepairAssetService:
         # F-P2-8: 锁超时收敛至核心助手(行为增强: complete_repair 新增 409 ASSET_LOCKED)
         asset = lock_row_or_409(Asset.objects.select_for_update(), asset_code=asset_code)
 
-        repair_record = RepairAsset.objects.filter(
-            asset_recordcode=asset, repair_status=RepairAsset.RepairStatus.IN_PROGRESS
-        ).first()
+        # 【BF-260 6-3 残余】谓词下沉 RepairAssetSelector.get_in_progress_repair 单源
+        repair_record = RepairAssetSelector.get_in_progress_repair(asset)
         if not repair_record:
             raise AppValidationError(detail="该资产没有进行中的维修记录", error_code="NO_IN_PROGRESS_REPAIR")
 
@@ -327,9 +327,8 @@ class RepairAssetService:
         # F-P2-8: 锁超时收敛至核心助手(行为增强: fail_repair 新增 409 ASSET_LOCKED)
         asset = lock_row_or_409(Asset.objects.select_for_update(), asset_code=asset_code)
 
-        repair_record = RepairAsset.objects.filter(
-            asset_recordcode=asset, repair_status=RepairAsset.RepairStatus.IN_PROGRESS
-        ).first()
+        # 【BF-260 6-3 残余】谓词下沉 RepairAssetSelector.get_in_progress_repair 单源
+        repair_record = RepairAssetSelector.get_in_progress_repair(asset)
         if not repair_record:
             raise AppValidationError(detail="该资产没有进行中的维修记录", error_code="NO_IN_PROGRESS_REPAIR")
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -145,6 +145,7 @@ def build_excel_export_response(
     offset: int | None = None,
     params: Mapping[str, Any] | None = None,
     iter_chunk_size: int = DEFAULT_ITER_CHUNK_SIZE,
+    row_transform: Callable[[Any], Any] | None = None,
 ) -> StreamingExcelResponse:
     """构建流式 xlsx 下载响应。
 
@@ -154,6 +155,8 @@ def build_excel_export_response(
         params: 若提供（通常是 ``request.query_params``），则由本函数统一
             解析 ``limit``/``offset``，并**覆盖**显式传入的 limit/offset。
             这样 Mixin 与各 APIView 共用同一套分批语义（DR-1）。
+        row_transform: 【BF-266 R10】可选行变换（透传 write_export_workbook）；
+            默认 None 对全部既有导出零影响。bounded.count() 与总量守卫语义不变。
 
     Raises:
         MissingColumnsError: ``columns`` 为空。
@@ -183,6 +186,7 @@ def build_excel_export_response(
             columns=columns,
             sheet_name=sheet_name,
             iter_chunk_size=iter_chunk_size,
+            row_transform=row_transform,
         )
         apply_column_widths(raw_path, final_path, widths)
     except BaseException:

@@ -24,6 +24,9 @@ REQUIRED_ENV = {
     # [BF-262/P1-6] /metrics/ Bearer 鉴权 fail-closed（production 层收紧；
     # base.py default="" 与 core/metrics.py 空值放行为 P3-10 已登记设计，不动）
     "METRICS_TOKEN": "test-metrics-token-for-smoke-test-32chars!",
+    # [BF-267] 生产可查性 fail-closed：SENTRY_DSN 或 LOG_STACK_FRAMES 至少一项。
+    # 测试用帧开关（不触发 sentry_sdk.init 后台 transport；负向锚类单独验证双缺拒绝）
+    "LOG_STACK_FRAMES": "true",
 }
 
 
@@ -251,3 +254,86 @@ class TestMetricsTokenFailClosed:
             monkeypatch.setenv("METRICS_TOKEN", REQUIRED_ENV["METRICS_TOKEN"])
             importlib.reload(production)
             assert production.METRICS_TOKEN == REQUIRED_ENV["METRICS_TOKEN"]
+
+
+class TestLogStackFramesSetting:
+    """[BF-267] 生产可查性 fail-closed：SENTRY_DSN 或 LOG_STACK_FRAMES 至少一项。"""
+
+    def test_log_stack_frames_true_in_required_env(self):
+        """合法 env 下 production.LOG_STACK_FRAMES is True（REQUIRED_ENV 注入锚）"""
+        from config.settings import production
+
+        assert production.LOG_STACK_FRAMES is True
+
+    def test_missing_both_channels_raises(self, monkeypatch):
+        """负向锚: SENTRY_DSN 缺失且 LOG_STACK_FRAMES 缺失 → reload 抛 ImproperlyConfigured。
+
+        finally 恢复 env 并再 reload 复位模块状态（防 reload 后模块态未复位的暗坑
+        污染后续用例）——与 TestMetricsTokenFailClosed 同型。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        monkeypatch.delenv("SENTRY_DSN", raising=False)
+        monkeypatch.delenv("LOG_STACK_FRAMES", raising=False)
+        try:
+            with pytest.raises(ImproperlyConfigured, match="SENTRY_DSN or LOG_STACK_FRAMES"):
+                importlib.reload(production)
+        finally:
+            monkeypatch.setenv("SENTRY_DSN", "")  # 显式设空（非缺失）
+            monkeypatch.setenv("LOG_STACK_FRAMES", REQUIRED_ENV["LOG_STACK_FRAMES"])
+            importlib.reload(production)
+            assert production.LOG_STACK_FRAMES is True
+
+    def test_empty_dsn_and_false_frames_raise(self, monkeypatch):
+        """负向锚: SENTRY_DSN 为空串且 LOG_STACK_FRAMES=false 同样拒绝启动。
+
+        os.getenv("SENTRY_DSN") 对「未设」与「设空」同返回 None/空串，
+        config("LOG_STACK_FRAMES", cast=bool) 对 "false"/"0"/"" 均返 False——
+        二者都须 fail-closed，口径对齐。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        monkeypatch.setenv("SENTRY_DSN", "")
+        monkeypatch.setenv("LOG_STACK_FRAMES", "false")
+        try:
+            with pytest.raises(ImproperlyConfigured, match="SENTRY_DSN or LOG_STACK_FRAMES"):
+                importlib.reload(production)
+        finally:
+            monkeypatch.setenv("SENTRY_DSN", "")
+            monkeypatch.setenv("LOG_STACK_FRAMES", REQUIRED_ENV["LOG_STACK_FRAMES"])
+            importlib.reload(production)
+            assert production.LOG_STACK_FRAMES is True
+
+    def test_dsn_present_without_frames_passes(self, monkeypatch):
+        """正例锚: SENTRY_DSN 已配置且 LOG_STACK_FRAMES=false → 正常导入（Sentry 为唯一出口）。
+
+        注：本测试用 patch 阻止 sentry_sdk.init 真实初始化（假 DSN 会触发后台 transport
+        与事件发送）；仅验证 settings 导入不抛异常且变量赋值正确。
+        """
+        import importlib
+        from unittest.mock import patch
+
+        from config.settings import production
+
+        monkeypatch.setenv("SENTRY_DSN", "https://fake@sentry.io/123")
+        monkeypatch.setenv("LOG_STACK_FRAMES", "false")
+        try:
+            # patch sentry_sdk.init 阻止真实初始化（避免假 DSN 触发后台 transport）
+            with patch("sentry_sdk.init") as mock_init:
+                importlib.reload(production)
+                assert production.SENTRY_DSN == "https://fake@sentry.io/123"
+                assert production.LOG_STACK_FRAMES is False
+                # sentry_sdk.init 被调用（验证 DSN 路径触发初始化）
+                mock_init.assert_called_once()
+        finally:
+            monkeypatch.delenv("SENTRY_DSN", raising=False)
+            monkeypatch.setenv("LOG_STACK_FRAMES", REQUIRED_ENV["LOG_STACK_FRAMES"])
+            importlib.reload(production)

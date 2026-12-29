@@ -88,6 +88,103 @@ def _export_record_codes(user, query=""):
     return {row[0] for row in sheet.iter_rows(min_row=2, max_col=1, values_only=True) if row[0] is not None}
 
 
+# =====================================================================
+# 【BF-266 R10】导出读侧脱敏：与列表同口径（防「列表脱敏、导出泄露」）
+# =====================================================================
+
+PHONE_PII = "13987654321"
+MASKED_PHONE_PII = "139****4321"
+
+
+def _export_rows(user, query=""):
+    """导出并返回全部行（含表头列索引 → 值映射，多列断言用）"""
+    url = reverse("audit-log-export") + query
+    request = APIRequestFactory().get(url)
+    force_authenticate(request, user=user)
+    response = AuditLogExportView.as_view()(request)
+    assert response.status_code == 200, getattr(response, "data", response.status_code)
+    try:
+        payload = b"".join(response.streaming_content)
+    finally:
+        response.close()
+    sheet = load_workbook(io.BytesIO(payload))["审计日志"]
+    header = [c.value for c in next(sheet.iter_rows(min_row=1, max_row=1))]
+    rows = [
+        dict(zip(header, row, strict=False))
+        for row in sheet.iter_rows(min_row=2, values_only=True)
+        if any(v is not None for v in row)
+    ]
+    return header, rows
+
+
+def _seed_authuser_pii_export_logs():
+    """authuser 域导出夹具：手机号 record_code/operator_jobcode + 快照 PII"""
+    AuditLog.objects.create(
+        record_code=PHONE_PII,
+        app_label="authuser",
+        operation_type="login",
+        description=f"用户登录: {MASKED_PHONE_PII}",
+        operator_jobcode=PHONE_PII,
+        operator_name="手机号用户",
+        before_data={"auth_username": PHONE_PII},
+        after_data={"auth_username": PHONE_PII, "email": "bob.builder@corp.example.com"},
+        ip_address="172.16.0.99",
+    )
+
+
+class TestExportReadSideMasking:
+    """【BF-266 R10】导出与列表/详情同口径：非 system_admin 掩码 authuser 域 PII"""
+
+    def test_auditor_export_masks_authuser_pii(self, db):
+        """auditor 导出：authuser 行编码/操作工号掩码、快照不入列、IP 列不存在"""
+        _seed_logs()
+        _seed_authuser_pii_export_logs()
+        user = _make_user("exp-r10-aud", EmployeeRole.AUDITOR)
+        header, rows = _export_rows(user, "?app_label=authuser")
+
+        # IP 列仍不存在（BF-182 既有口径不回归）
+        assert "IP地址" not in header
+        authuser_rows = [r for r in rows if r.get("记录编码")]
+        assert authuser_rows, "应有 authuser 行"
+        for r in authuser_rows:
+            # record_code/操作工号掩码
+            assert r["记录编码"] == MASKED_PHONE_PII
+            assert r["操作人工号"] == MASKED_PHONE_PII
+            # 描述为写侧已掩码文案（读侧不重复处理）
+            assert MASKED_PHONE_PII in r["操作描述"]
+        # 明文手机号不出现在任何单元格
+        payload_texts = [str(v) for r in rows for v in r.values() if v is not None]
+        assert not any(PHONE_PII in t for t in payload_texts)
+
+    def test_system_admin_export_keeps_plaintext(self, db):
+        """system_admin 导出：原值保留 + IP 列存在（过声明保留）"""
+        _seed_logs()
+        _seed_authuser_pii_export_logs()
+        user = _make_user("exp-r10-sysadmin", EmployeeRole.SYSTEM_ADMIN)
+        header, rows = _export_rows(user, "?app_label=authuser")
+
+        assert "IP地址" in header
+        authuser_rows = [r for r in rows if r.get("记录编码") == PHONE_PII]
+        assert authuser_rows, "system_admin 应见明文 record_code"
+        for r in authuser_rows:
+            assert r["操作人工号"] == PHONE_PII
+            assert r["IP地址"] == "172.16.0.99"
+
+    def test_export_operation_time_format_unchanged(self, db):
+        """operation_time 列格式与旧行为一致（datetime → coerce_excel_value 字符串）"""
+        _seed_logs()
+        user = _make_user("exp-r10-time", EmployeeRole.AUDITOR)
+        header, rows = _export_rows(user)
+
+        assert "操作时间" in header
+        time_values = [r["操作时间"] for r in rows if r.get("操作时间") is not None]
+        assert time_values, "应有操作时间值"
+        for v in time_values:
+            # coerce_excel_value 对 aware datetime 输出 "%Y-%m-%d %H:%M:%S" 字符串
+            assert isinstance(v, str)
+            assert len(v) == 19 and v[4] == "-" and v[10] == " "
+
+
 class TestAuditLogExport:
     def test_export_all_logs(self, db):
         _seed_logs()

@@ -18,7 +18,7 @@ from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.serializers import Serializer
 
-from core.error_reporting import capture_exception_safe, exception_type
+from core.error_reporting import capture_exception_safe, exception_type, stack_frames_extra
 from core.pii import mask_login_identifier
 from utils.response_utils import error_response, success_response
 
@@ -32,9 +32,11 @@ def _handle_service_error(exc: Exception, log_msg: str, resp_msg: str) -> Respon
 
     非 DRF 异常兜底：capture 一次 + 记类型（OC-3 防业务值落盘）+ 统一 500 响应。
     错误码归位（§5.2）：403/400 不再经此（裸 raise 至全局 handler），本出口仅 500。
+    【BF-261 R3】LOG_STACK_FRAMES=True 时附受控帧摘要（与全局 handler 同口径单源），
+    Sentry 不可达时该 500 路径仍可查；default-deny，永不传 exc_info。
     """
     capture_exception_safe(exc)
-    logger.error("%s(exception_type=%s)", log_msg, exception_type(exc))
+    logger.error("%s(exception_type=%s)", log_msg, exception_type(exc), extra=stack_frames_extra(exc))
     return error_response(message=resp_msg, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

@@ -148,3 +148,103 @@ class TestLoggingMixinMasking:
         source = inspect.getsource(getattr(LoggingMixin, method))
         assert "_log_user_identifier()" in source
         assert "self.request.user}" not in source
+
+
+class TestThrottleLogNoIPLeak:
+    """【BF-261 R6】throttles 日志不泄露明文 IP（mask_ip 掩码后仅前两段保留）"""
+
+    def test_lockout_log_masks_ip(self, fake_cache: MagicMock, caplog: pytest.LogCaptureFixture) -> None:
+        """allow_request :121 锁定中日志 IP 经 mask_ip（192.168.1.100 → 192.168.*.*）"""
+        # 构造带 META 的 request（_client_ip 从 META 取 IP）
+        request = SimpleNamespace(data={"auth_username": PHONE}, META={"REMOTE_ADDR": "192.168.1.100"})
+        throttle = LoginLockoutThrottle()
+        fake_cache.get.return_value = 5  # 触发锁定中分支
+
+        with caplog.at_level(logging.WARNING, logger="core.throttles"):
+            throttle.allow_request(request, MagicMock())
+
+        # 日志含掩码 IP（192.168.*.*），不含完整 IP（192.168.1.100）
+        warning_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("192.168.*.*" in msg for msg in warning_msgs), f"日志应含掩码 IP: {warning_msgs}"
+        assert not any("192.168.1.100" in msg for msg in warning_msgs), f"日志不应含完整 IP: {warning_msgs}"
+
+    def test_record_failure_log_masks_ip(self, fake_cache: MagicMock, caplog: pytest.LogCaptureFixture) -> None:
+        """record_failure :155 锁定触发日志 IP 经 mask_ip"""
+        request = SimpleNamespace(data={"auth_username": PHONE}, META={"REMOTE_ADDR": "10.0.0.1"})
+        throttle = LoginLockoutThrottle()
+        # 模拟 cache.add 失败（键已存在）+ cache.incr 返回 5（达阈值触发锁定）
+        fake_cache.add.return_value = False
+        fake_cache.incr.return_value = 5
+
+        with caplog.at_level(logging.WARNING, logger="core.throttles"):
+            throttle.record_failure(request, MagicMock())
+
+        # 日志含掩码 IP（10.0.*.*），不含完整 IP（10.0.0.1）
+        warning_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("10.0.*.*" in msg for msg in warning_msgs), f"日志应含掩码 IP: {warning_msgs}"
+        assert not any("10.0.0.1" in msg for msg in warning_msgs), f"日志不应含完整 IP: {warning_msgs}"
+
+
+class TestThrottleNoFailKeyLeak:
+    """【BF-261 R5】throttles 竞态日志不泄露 fail_key（含明文 username+IP）"""
+
+    def test_increment_fail_count_race_no_fail_key(
+        self, fake_cache: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """_increment_fail_count :139 竞态 warning 改固定文案（不含 fail_key 值）"""
+        throttle = LoginLockoutThrottle()
+        # 模拟 cache.add 失败（键已存在）+ cache.incr 抛 ValueError（竞态）
+        fake_cache.add.return_value = False
+        fake_cache.incr.side_effect = ValueError("key expired")
+
+        with caplog.at_level(logging.WARNING, logger="core.throttles"):
+            count = throttle._increment_fail_count("login_fail_13812345678_192.168.1.100")
+
+        # 日志为固定文案，不含 fail_key 值（13812345678/192.168.1.100/login_fail_）
+        warning_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("重试种入" in msg for msg in warning_msgs), f"日志应为固定文案: {warning_msgs}"
+        assert not any("13812345678" in msg for msg in warning_msgs), f"日志不应含手机号: {warning_msgs}"
+        assert not any("192.168.1.100" in msg for msg in warning_msgs), f"日志不应含 IP: {warning_msgs}"
+        assert not any("login_fail_" in msg for msg in warning_msgs), f"日志不应含 fail_key 前缀: {warning_msgs}"
+        # 竞态后按新窗口 1 计（不抛出）
+        assert count == 1
+
+
+class TestR8JobcodeMasking:
+    """【BF-261 R8】R8 四处日志点 jobcode 掩码（audit/operation_log_service/repair_asset_service/notification_service）"""
+
+    def test_audit_context_jobcode_masked(self, caplog: pytest.LogCaptureFixture) -> None:
+        """audit.py:87,94 operator_jobcode 经 mask_login_identifier（手机号掩码）"""
+        from apps.assetmanagement.audit import AuditContext
+
+        # 构造 AuditContext 触发 __exit__ 日志（成功与异常分支）
+        with caplog.at_level(logging.INFO, logger="apps.assetmanagement.audit"):
+            with AuditContext("update", "ASSET-001") as ctx:
+                ctx.operator_name = "张三"
+                ctx.operator_jobcode = PHONE  # 手机号工号
+
+        # 成功分支日志：jobcode 掩码（138****5678），不含明文（13812345678）
+        info_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+        assert any(MASKED_PHONE in msg for msg in info_msgs), f"成功日志应含掩码 jobcode: {info_msgs}"
+        assert not any(PHONE in msg for msg in info_msgs), f"成功日志不应含明文 jobcode: {info_msgs}"
+
+    def test_audit_context_exception_jobcode_masked(self, caplog: pytest.LogCaptureFixture) -> None:
+        """audit.py:94 异常分支 jobcode 掩码同口径"""
+        from apps.assetmanagement.audit import AuditContext
+
+        with caplog.at_level(logging.WARNING, logger="apps.assetmanagement.audit"):
+            try:
+                with AuditContext("delete", "ASSET-002") as ctx:
+                    ctx.operator_name = "李四"
+                    ctx.operator_jobcode = PHONE
+                    raise ValueError("audit-test-error")
+            except ValueError:
+                pass
+
+        # 异常分支日志：jobcode 掩码 + exception_type（A5/OC-3 硬防线）
+        warning_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any(MASKED_PHONE in msg for msg in warning_msgs), f"异常日志应含掩码 jobcode: {warning_msgs}"
+        assert not any(PHONE in msg for msg in warning_msgs), f"异常日志不应含明文 jobcode: {warning_msgs}"
+        assert any("exception_type=ValueError" in msg for msg in warning_msgs), (
+            f"异常日志应含 exception_type: {warning_msgs}"
+        )

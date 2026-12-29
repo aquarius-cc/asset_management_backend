@@ -32,6 +32,7 @@ from django.utils import timezone
 from apps.assetmanagement.models.operation_log import AssetOperationLog
 from core.audit_failure import record_audit_failure
 from core.error_reporting import exception_type
+from core.pii import mask_login_identifier
 from core.request_context import get_current_ip
 
 
@@ -84,14 +85,14 @@ class AuditContext:
             logger.info(
                 f"审计成功: {self.operation_type} | "
                 f"资产: {self.asset_code} | "
-                f"操作人: {self.operator_name}({self.operator_jobcode}) | "
+                f"操作人: {self.operator_name}({mask_login_identifier(self.operator_jobcode or '')}) | "
                 f"耗时: {duration:.3f}s"
             )
         else:
             # 【A5/OC-3】只记异常类型；异常继续上抛，堆栈由全局异常出口/Sentry 捕获（避免双报）
             logger.warning(
                 f"审计异常: {self.operation_type} | 资产: {self.asset_code} | "
-                f"操作人: {self.operator_name}({self.operator_jobcode}) | "
+                f"操作人: {self.operator_name}({mask_login_identifier(self.operator_jobcode or '')}) | "
                 f"耗时: {duration:.3f}s | exception_type={exception_type(exc_val)}"
             )
         return False  # 不吞掉异常

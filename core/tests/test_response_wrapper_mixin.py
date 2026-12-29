@@ -117,7 +117,10 @@ def _call(
     """
     view, _ = _view(action)
     if logged is not None:
-        monkeypatch.setattr("core.mixins.logger.error", lambda msg, *args: logged.append(msg % args if args else msg))
+        # 【BF-261 R3】_handle_service_error 现传 extra=stack_frames_extra(exc)，mock 须收 **kwargs
+        monkeypatch.setattr(
+            "core.mixins.logger.error", lambda msg, *args, **kwargs: logged.append(msg % args if args else msg)
+        )
     else:
         monkeypatch.setattr("core.mixins.logger.error", lambda *a, **k: None)
     monkeypatch.setattr("core.mixins.logger.warning", lambda *a, **k: None)
@@ -189,6 +192,47 @@ class TestMixinReraiseAndFallback:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert response.data == {"code": 404, "message": "资源不存在或已被删除", "data": {}}
         assert captured == []
+
+    def test_handle_service_error_stack_frames_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """【R3】LOG_STACK_FRAMES=False 时 _handle_service_error 无 stack_frames（default-deny）"""
+        from django.conf import settings
+
+        logged: list[str] = []
+        monkeypatch.setattr(settings, "LOG_STACK_FRAMES", False, raising=False)
+        monkeypatch.setattr(
+            "core.mixins.logger.error", lambda msg, *args, **kwargs: logged.append(msg % args if args else msg)
+        )
+
+        response = _handle_service_error(RuntimeError("x"), "日志消息", "响应消息")
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        # 关态：log_msg 含 exception_type，无 stack_frames 关键字
+        assert len(logged) == 1
+        assert "exception_type=RuntimeError" in logged[0]
+        assert "stack_frames" not in logged[0]
+
+    def test_handle_service_error_stack_frames_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """【R3】LOG_STACK_FRAMES=True 时 _handle_service_error 日志附 stack_frames（与全局 handler 同口径）"""
+        from django.conf import settings
+
+        extra_captured: list[dict] = []
+        monkeypatch.setattr(settings, "LOG_STACK_FRAMES", True, raising=False)
+
+        def _capture_error(msg, *args, **kwargs):
+            extra = kwargs.get("extra", {})
+            extra_captured.append(extra)
+
+        monkeypatch.setattr("core.mixins.logger.error", _capture_error)
+
+        try:
+            raise ValueError("mixin-stack-test")
+        except ValueError as exc:
+            response = _handle_service_error(exc, "日志消息", "响应消息")
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert len(extra_captured) == 1
+        assert "stack_frames" in extra_captured[0]
+        assert isinstance(extra_captured[0]["stack_frames"], list)
+        assert len(extra_captured[0]["stack_frames"]) > 0
 
 
 # ==================== 层 2：端到端委托链（DefaultRouter + APIClient） ====================

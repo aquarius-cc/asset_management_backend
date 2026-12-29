@@ -13,7 +13,7 @@ openpyxl 依赖在函数内延迟导入，以保留"缺少 openpyxl 依赖"的�
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -37,12 +37,22 @@ _HEADER_FILL_COLOR = "409EFF"
 
 
 def get_nested_value(obj: Any, field_path: str) -> Any:
-    """支持嵌套字段访问，如 ``asset_recordcode__asset_code``。"""
+    """支持嵌套字段访问，如 ``asset_recordcode__asset_code``。
+
+    【BF-266 R10】row_transform 可能返回 Mapping（dict），故增 Mapping 兜底：
+    getattr 优先（既有 model 属性路径零变更），结果为 None 且**当前值**为 Mapping 时
+    回落 .get（dict 无该属性名时 getattr 返 None，正确取键值）。
+    """
     value = obj
     for part in field_path.split("__"):
         if value is None:
             return None
-        value = getattr(value, part, None)
+        # getattr 优先（model 属性）；dict 键名 getattr 返 None（dict 无该属性），
+        # 故 None 且当前值为 Mapping 时回落 .get 取键值
+        attr_value = getattr(value, part, None)
+        if attr_value is None and isinstance(value, Mapping):
+            attr_value = value.get(part)
+        value = attr_value
     return value
 
 
@@ -117,6 +127,7 @@ def write_export_workbook(
     columns: Sequence[Mapping[str, Any]],
     sheet_name: str,
     iter_chunk_size: int = DEFAULT_ITER_CHUNK_SIZE,
+    row_transform: Callable[[Any], Any] | None = None,
 ) -> dict[int, int]:
     """把 ``rows`` 流式写入 ``target_path``，返回 {列序号: 实测最大显示宽度}。
 
@@ -126,6 +137,9 @@ def write_export_workbook(
         columns: 列配置序列，每项含 ``header``/``field``，可选 ``display_map``。
         sheet_name: 工作表名。
         iter_chunk_size: ``iterator`` 的分块大小。
+        row_transform: 【BF-266 R10】可选行变换（如 audit_read_masker 脱敏）；
+            默认 None 对全部既有导出零影响。在 _iter_rows 产出每行后、写 cell 前调用，
+            bounded.count() 与流式分块语义不变。
 
     Returns:
         各列实测最大显示宽度，供 :func:`~.widths.apply_column_widths` 注入。
@@ -145,6 +159,9 @@ def write_export_workbook(
     sheet.append(_write_header(sheet, columns, new_cell))
 
     for obj in _iter_rows(rows, iter_chunk_size):
+        # 【BF-266 R10】row_transform 在产出每行后、写 cell 前应用（默认 None 零影响）
+        if row_transform is not None:
+            obj = row_transform(obj)
         cells = []
         for col_idx, col_config in enumerate(columns, 1):
             value = resolve_cell_value(obj, col_config)

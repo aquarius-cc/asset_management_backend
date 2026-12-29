@@ -182,6 +182,97 @@ def test_write_export_workbook_preserves_zero_and_false(tmp_path):
     assert cells[2] in (None, "")
 
 
+# --------------------------------------------------------------------------
+# 【BF-266 R10】row_transform 与 get_nested_value(Mapping) 单测
+# --------------------------------------------------------------------------
+
+
+def test_get_nested_value_mapping_fallback():
+    """【BF-266】row_transform 返回 dict 时 get_nested_value 回落 .get 取键值"""
+    from core.excel_export.workbook import get_nested_value
+
+    # Mapping 输入：getattr 失败（dict 无该属性）→ 回落 .get
+    assert get_nested_value({"record_code": "RC1", "app_label": "authuser"}, "record_code") == "RC1"
+    assert get_nested_value({"record_code": "RC1"}, "missing_key") is None
+    # 嵌套路径：dict 键 + 属性混合
+    nested = {"rel": {"code": "X1"}}
+    assert get_nested_value(nested, "rel__code") == "X1"
+
+
+def test_get_nested_value_model_unchanged():
+    """【BF-266】既有 model 属性路径零变更（getattr 优先）"""
+    from core.excel_export.workbook import get_nested_value
+
+    obj = SimpleNamespace(rel=SimpleNamespace(code="X1"), status="in_store")
+    assert get_nested_value(obj, "rel__code") == "X1"
+    assert get_nested_value(obj, "status") == "in_store"
+    assert get_nested_value(obj, "missing") is None
+
+
+def test_write_export_workbook_row_transform_applied(tmp_path):
+    """【BF-266】row_transform 在写 cell 前逐行应用（model → dict 脱敏形态）"""
+    columns = [
+        {"header": "编码", "field": "record_code"},
+        {"header": "工号", "field": "operator_jobcode"},
+    ]
+    rows = [
+        SimpleNamespace(record_code="13912345678", operator_jobcode="13912345678"),
+        SimpleNamespace(record_code="RC2", operator_jobcode="E001"),
+    ]
+
+    # 模拟 audit_read_masker 形态：transform 把 model 转 dict 并掩码手机号
+    def _transform(obj):
+        return {
+            "record_code": obj.record_code.replace("13912345678", "139****5678"),
+            "operator_jobcode": obj.operator_jobcode.replace("13912345678", "139****5678"),
+        }
+
+    write_export_workbook(
+        target_path=tmp_path / "t.xlsx", rows=rows, columns=columns, sheet_name="s", row_transform=_transform
+    )
+    sheet = load_workbook(tmp_path / "t.xlsx")["s"]
+    assert [cell.value for cell in sheet[2]] == ["139****5678", "139****5678"]
+    assert [cell.value for cell in sheet[3]] == ["RC2", "E001"]
+
+
+def test_write_export_workbook_without_transform_unchanged(tmp_path):
+    """【BF-266】未传 row_transform 时既有导出结果逐字节不变（默认 None 零影响）"""
+    rows = [SimpleNamespace(asset_code="A001", status="in_store")]
+    write_export_workbook(target_path=tmp_path / "with.xlsx", rows=rows, columns=COLUMNS, sheet_name="s")
+    write_export_workbook(
+        target_path=tmp_path / "without.xlsx", rows=rows, columns=COLUMNS, sheet_name="s", row_transform=None
+    )
+    # 同输入同输出：两文件 sheet 数据一致
+    s1 = load_workbook(tmp_path / "with.xlsx")["s"]
+    s2 = load_workbook(tmp_path / "without.xlsx")["s"]
+    assert [c.value for c in s1[2]] == [c.value for c in s2[2]]
+
+
+def test_build_excel_export_response_row_transform_passthrough(tmp_path):
+    """【BF-266】build_excel_export_response 透传 row_transform（count/限额语义不变）"""
+    rows = _FakeQueryset([SimpleNamespace(record_code="13912345678")])
+    columns = [{"header": "编码", "field": "record_code"}]
+
+    def _transform(obj):
+        return {"record_code": "139****5678"}
+
+    with override_settings(EXPORT_MAX_ROWS=100):
+        response = build_excel_export_response(
+            rows=rows,
+            columns=columns,
+            filename="t.xlsx",
+            sheet_name="s",
+            row_transform=_transform,
+        )
+        payload = _read_xlsx(response)
+        response.close()
+
+    sheet = load_workbook(io.BytesIO(payload))["s"]
+    assert sheet["A2"].value == "139****5678"
+    # 响应头总量守卫语义不变（count 在 transform 前统计）
+    assert response.headers.get("X-Export-Total-Count") == "1"
+
+
 def test_write_export_workbook_zero_width_still_calculated(tmp_path):
     """【P3-01】0 值列宽按 str(0)=1 计(空串为 0),列宽口径同步不回退"""
     columns = [{"header": "数量", "field": "qty"}]

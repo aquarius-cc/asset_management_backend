@@ -289,6 +289,128 @@ def test_list_should_return_all_logs(auditor_client, audit_logs):
     assert response.data["data"]["count"] == 3
 
 
+# =====================================================================
+# 【BF-266 R10】读侧角色脱敏：authuser 域 PII 掩码（列表/详情/导出同口径）
+# =====================================================================
+
+PHONE_PII = "13912345678"
+MASKED_PHONE_PII = "139****5678"
+
+
+def _seed_authuser_pii_logs():
+    """authuser 域夹具：record_code/operator_jobcode 为手机号，快照含 auth_username/email"""
+    return AuditLog.objects.create(
+        record_code=PHONE_PII,
+        app_label="authuser",
+        operation_type="login",
+        description=f"用户登录: {MASKED_PHONE_PII}",  # 写侧已掩码（BF-261），读侧不重复处理
+        operator_jobcode=PHONE_PII,
+        operator_name="手机号用户",
+        before_data={"auth_username": PHONE_PII, "email": "alice.wonderland@corp.example.com"},
+        after_data={"auth_username": PHONE_PII, "nested": [{"email": PHONE_PII + "@x.cn"}]},
+        ip_address="192.168.1.200",
+    )
+
+
+def _seed_non_authuser_log():
+    """非 authuser 域夹具：record_code 手机号形态也不被改动（仅 authuser 域掩码）"""
+    return AuditLog.objects.create(
+        record_code=PHONE_PII,
+        app_label="employee",
+        operation_type="update",
+        description="更新员工信息",
+        operator_jobcode=PHONE_PII,
+        operator_name="员工",
+        after_data={"auth_username": PHONE_PII},  # 非 authuser 域快照不掩码
+        ip_address="192.168.1.201",
+    )
+
+
+def test_auditor_list_masks_authuser_pii(auditor_client, db):
+    """auditor 列表：authuser 域明文手机号/邮箱不出现且含掩码，ip_address 剔除"""
+    _seed_authuser_pii_logs()
+    response = auditor_client.get("/api/v1/audit-logs/")
+    assert response.status_code == 200
+    result = response.data["data"]["results"][0]
+
+    # record_code/operator_jobcode 掩码
+    assert result["record_code"] == MASKED_PHONE_PII
+    assert result["operator_jobcode"] == MASKED_PHONE_PII
+    # 快照 auth_username/email 掩码（含嵌套 list 形态）
+    assert result["before_data"]["auth_username"] == MASKED_PHONE_PII
+    assert result["before_data"]["email"] == "ali*********land@corp.example.com"
+    assert result["after_data"]["auth_username"] == MASKED_PHONE_PII
+    assert result["after_data"]["nested"][0]["email"] == "139****5678@x.cn"
+    # 明文不出现（全响应序列化面）
+    payload = str(response.data)
+    assert PHONE_PII not in payload
+    assert "alice.wonderland" not in payload
+    # ip_address 仅 system_admin 可见（BF-182 既有口径不回归）
+    assert "ip_address" not in result
+
+
+def test_system_admin_list_keeps_authuser_pii(admin_client, db):
+    """system_admin 列表：原值可读 + ip_address 可见（过声明保留）"""
+    log = _seed_authuser_pii_logs()
+    response = admin_client.get("/api/v1/audit-logs/")
+    assert response.status_code == 200
+    result = response.data["data"]["results"][0]
+
+    assert result["record_code"] == PHONE_PII
+    assert result["operator_jobcode"] == PHONE_PII
+    assert result["before_data"]["auth_username"] == PHONE_PII
+    assert result["ip_address"] == log.ip_address
+
+
+def test_auditor_detail_masks_authuser_pii(auditor_client, db):
+    """auditor 详情：与列表同口径掩码"""
+    _seed_authuser_pii_logs()
+    response = auditor_client.get(f"/api/v1/audit-logs/{AuditLog.objects.order_by('pk').last().pk}/")
+    assert response.status_code == 200
+    data = response.data["data"]
+
+    assert data["record_code"] == MASKED_PHONE_PII
+    assert data["after_data"]["auth_username"] == MASKED_PHONE_PII
+    assert PHONE_PII not in str(response.data)
+    assert "ip_address" not in data
+
+
+def test_system_admin_detail_keeps_authuser_pii(admin_client, db):
+    """system_admin 详情：原值可读"""
+    _seed_authuser_pii_logs()
+    response = admin_client.get(f"/api/v1/audit-logs/{AuditLog.objects.order_by('pk').last().pk}/")
+    assert response.status_code == 200
+
+    assert response.data["data"]["record_code"] == PHONE_PII
+
+
+def test_non_authuser_record_code_not_masked(auditor_client, db):
+    """非 authuser 域的 record_code/operator_jobcode 不被改动（仅 app_label == 'authuser' 触发顶层字段掩码）；
+    快照 auth_username/email 为全域 PII 字段掩码（实现口径：快照掩码不按域限定——PII 字段名命中即掩，
+    与写侧 audit_sanitizer 字段登记表口径同构，防跨域快照泄露手机号/邮箱）"""
+    _seed_non_authuser_log()
+    response = auditor_client.get("/api/v1/audit-logs/", {"app_label": "employee"})
+    assert response.status_code == 200
+    result = response.data["data"]["results"][0]
+
+    assert result["record_code"] == PHONE_PII  # 非 authuser 域顶层字段原样
+    assert result["operator_jobcode"] == PHONE_PII
+    # 快照 PII 字段全域掩码（键名命中 auth_username 即掩码，不依赖 app_label）
+    assert result["after_data"]["auth_username"] == MASKED_PHONE_PII
+
+
+def test_serializer_request_none_keeps_plaintext(db):
+    """request=None（非 HTTP 上下文）过声明保留：明文原值 + ip_address 可见"""
+    from core.audit_log_views import AuditLogSerializer
+
+    log = _seed_authuser_pii_logs()
+    data = AuditLogSerializer(log).data
+
+    assert data["record_code"] == PHONE_PII
+    assert data["before_data"]["auth_username"] == PHONE_PII
+    assert data["ip_address"] == "192.168.1.200"
+
+
 def test_list_should_filter_by_app_label(auditor_client, audit_logs):
     response = auditor_client.get("/api/v1/audit-logs/", {"app_label": "department"})
     assert response.status_code == 200

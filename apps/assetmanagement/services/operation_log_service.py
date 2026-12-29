@@ -26,6 +26,7 @@ from apps.assetmanagement.models import Asset, AssetOperationLog
 from apps.assetmanagement.selectors.operation_log_selector import OperationLogSelector
 from core.audit_sanitizer import mask_sensitive_snapshot
 from core.error_reporting import exception_type
+from core.pii import mask_login_identifier
 
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,9 @@ def _insert_operation_log(
             ip_address=ip_address,
         )
 
-        logger.info(f"【OperationLogService】操作日志记录成功: {asset_code} - {operation_type} - {operator_jobcode}")
+        logger.info(
+            f"【OperationLogService】操作日志记录成功: {asset_code} - {operation_type} - {mask_login_identifier(operator_jobcode or '')}"
+        )
         return log
 
     except Exception as e:

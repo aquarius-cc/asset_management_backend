@@ -255,3 +255,84 @@ def test_formatter_whitelist_passes_stack_frames():
     from core.json_formatter import _EXTRA_WHITELIST
 
     assert "stack_frames" in _EXTRA_WHITELIST
+
+
+# ==================== BF-261 R1/R2 路径归一与形状守卫（新增锚） ====================
+
+
+def test_extract_stack_frames_external_path_redacted(monkeypatch):
+    """【R1】BASE_DIR 外帧（第三方库/stdlib）输出 <external>/<basename>，不落绝对路径/盘符"""
+    from django.conf import settings
+
+    from core.error_reporting import _extract_stack_frames
+
+    # 构造跨根帧：模拟第三方库帧（site-packages 路径）
+    monkeypatch.setattr(settings, "BASE_DIR", "/fake/backend/root", raising=False)
+    exc = _raise_value_error_with_traceback()
+    frames = _extract_stack_frames(exc)
+
+    # 所有帧的 file 值须为相对路径或 <external>/<basename> 形态，无绝对路径/盘符
+    for frame in frames:
+        file_value = frame["file"]
+        assert not file_value.startswith(("/fake/", "C:\\", "D:/\\")), f"绝对路径泄露: {file_value}"
+        assert "\\" not in file_value, f"反斜杠泄露: {file_value}"
+        # 根内帧为相对路径（无 / 前缀），根外帧为 <external>/<basename> 或 <stdlib>/<basename>
+        assert file_value.startswith(("<external>/", "<stdlib>/")) or not file_value.startswith("/")
+
+
+def test_extract_stack_frames_windows_style_path_normalized(monkeypatch):
+    """【R1】Windows 风格路径（反斜杠/盘符）normcase 后正确归一为相对路径"""
+    from django.conf import settings
+
+    from core.error_reporting import _extract_stack_frames
+
+    # Windows 风格 BASE_DIR（反斜杠 + 盘符）
+    monkeypatch.setattr(
+        settings, "BASE_DIR", "D:\\CodeDemo\\AssetManagementProgram\\asset_management_backend", raising=False
+    )
+    exc = _raise_value_error_with_traceback()
+    frames = _extract_stack_frames(exc)
+
+    # 根内帧须为 / 分隔相对路径（无反斜杠/盘符）
+    for frame in frames:
+        file_value = frame["file"]
+        assert "\\" not in file_value, f"Windows 反斜杠泄露: {file_value}"
+        assert not file_value.startswith("D:/") and not file_value.startswith("D:\\"), f"盘符泄露: {file_value}"
+
+
+def test_extract_stack_frames_max_20_frames_tail(monkeypatch):
+    """【R1】超长堆栈（>20 帧）取尾部至多 20 帧（防日志行撑爆）"""
+    from core.error_reporting import MAX_STACK_FRAMES, _extract_stack_frames
+
+    # 构造 25 层递归调用栈
+    def _deep_recursive(n: int) -> None:
+        if n == 0:
+            raise ValueError("deep-stack-test")
+        _deep_recursive(n - 1)
+
+    try:
+        _deep_recursive(25)
+    except ValueError as exc:
+        frames = _extract_stack_frames(exc)
+        assert len(frames) <= MAX_STACK_FRAMES, f"帧数超上限: {len(frames)} > {MAX_STACK_FRAMES}"
+        assert len(frames) == MAX_STACK_FRAMES, f"25 层栈应取尾部 {MAX_STACK_FRAMES} 帧，实测 {len(frames)}"
+
+
+def test_stack_frames_extra_gating(monkeypatch):
+    """【R3】stack_frames_extra 单源门控：LOG_STACK_FRAMES 关返 {}、开返 {"stack_frames": [...]}"""
+    from django.conf import settings
+
+    from core.error_reporting import stack_frames_extra
+
+    exc = _raise_value_error_with_traceback()
+
+    # 关态：返空 dict（default-deny）
+    monkeypatch.setattr(settings, "LOG_STACK_FRAMES", False, raising=False)
+    assert stack_frames_extra(exc) == {}
+
+    # 开态：返非空帧列表
+    monkeypatch.setattr(settings, "LOG_STACK_FRAMES", True, raising=False)
+    result = stack_frames_extra(exc)
+    assert "stack_frames" in result
+    assert isinstance(result["stack_frames"], list)
+    assert len(result["stack_frames"]) > 0

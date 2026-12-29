@@ -154,9 +154,26 @@ METRICS_TOKEN = os.getenv("METRICS_TOKEN", "")
 if not METRICS_TOKEN:
     raise ImproperlyConfigured("METRICS_TOKEN environment variable is required in production")
 
+# ==================== BF-267 7-3/AR-4: 生产可查性 fail-closed ====================
+# 显式声明 LOG_STACK_FRAMES(不改 base.py 默认值, AR-4 纪律; config 已在 :3 导入)。
+# Sentry DSN 与受控帧摘要通道至少配置一项, 否则生产拒绝启动——双通道皆空时
+# 异常不可查(A5/OC-3 禁 exc_info 落日志, Sentry 为唯一完整堆栈出口)。
+# 形态对齐 :144-155 METRICS_TOKEN 先例(层间缺口收口, 非新增红线)。
+LOG_STACK_FRAMES = config("LOG_STACK_FRAMES", default=False, cast=bool)
+
 # ==================== Sentry 错误追踪(B-观测性) ====================
 # 仅生产环境、通过 SENTRY_DSN 启用; 未设置时零侵入跳过
 SENTRY_DSN = os.getenv("SENTRY_DSN")
+
+# 【BF-267 fail-closed】DSN 缺失且受控帧摘要未开 → 拒绝启动(双通道皆空不可查)。
+# 提示文案说明二者至少配置一项及配置方式; A5/OC-3 禁止 exc_info 落日志。
+if not SENTRY_DSN and not LOG_STACK_FRAMES:
+    raise ImproperlyConfigured(
+        "Production requires SENTRY_DSN or LOG_STACK_FRAMES=true (at least one error-reporting channel). "
+        "A5/OC-3 forbids exc_info in logs; configure SENTRY_DSN for full stack traces, or set "
+        "LOG_STACK_FRAMES=true for controlled frame summaries (relative paths/line numbers/function names only)."
+    )
+
 if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration

@@ -23,6 +23,9 @@ pytest-django==4.12.0
 pytest==9.1.1
 factory-boy==3.3.3
 pytest-cov==7.1.0
+# 【BF-270，2026-12-29】coverage 成为直接门禁工具（CI 四分域 coverage report 分域
+# 判 90%），显式钉版与 requirements/test.txt 对齐；CI 与本地统一 python -m coverage 调用。
+coverage==7.15.0
 
 # 变异测试（后端 T7 红线 80%）
 # 【易错点】必须钉版本：2.x 用原地改写 + .bak 恢复，3.x 改为 mutants/ 目录架构，

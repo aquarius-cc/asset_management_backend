@@ -92,7 +92,8 @@ class EmployeeQueryActionsMixin:
                 message="未找到绑定的员工",
                 status_code=status.HTTP_404_NOT_FOUND,
             )
-        employee = self.get_queryset().filter(auth_user_id=int(auth_id)).first()  # type: ignore[attr-defined]
+        # 【BF-260 6-1 残余】谓词下沉 EmployeeSelector 单源，行级隔离由 get_queryset() 基准保证
+        employee = EmployeeSelector.get_by_auth_user_id_in(self.get_queryset(), int(auth_id))  # type: ignore[attr-defined]
         if employee is None:
             return error_response(
                 message="未找到绑定的员工",
@@ -243,8 +244,9 @@ class EmployeeQueryActionsMixin:
         """
         # [P3-8/OP-19] 改走行级隔离 queryset 取人（单一入口，BF-048）：跨部门工号 404 锁定，
         # 替代全局查询 EmployeeSelector.get_employee_by_jobcode（行级面跨部门泄露部门信息）。
+        # 【BF-260 6-1 残余】谓词下沉 EmployeeSelector.get_by_jobcode_in 单源，基准仍为收窄 queryset。
         employee = (
-            self.get_queryset().filter(employee_jobcode=employee_jobcode).first()  # type: ignore[attr-defined]
+            EmployeeSelector.get_by_jobcode_in(self.get_queryset(), employee_jobcode)  # type: ignore[attr-defined]
             if employee_jobcode
             else None
         )

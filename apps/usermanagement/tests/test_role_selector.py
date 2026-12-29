@@ -112,6 +112,23 @@ class TestGetAuthUserByUsername:
     def test_missing_returns_none(self, db):
         assert PermissionService.get_auth_user_by_username("ghost_m41") is None
 
+    def test_inactive_user_found(self, dept):
+        """【BF-260 6-3 残余】含禁用用户命中（保留 .get() 形态——同名多条 MultipleObjectsReturned 上抛是原行为）"""
+        from apps.authusermanagement.selectors import AuthUserSelector
+
+        user = AuthUser.objects.create_user(auth_username="inactive_m41", password=TEST_PASSWORD, auth_is_active=False)
+        Employee.objects.create(
+            employee_jobcode="inactive_m41",
+            employee_name="禁用员工",
+            employee_department=dept,
+            role=EmployeeRole.REGULAR_USER,
+            auth_user=user,
+        )
+        result = AuthUserSelector.get_by_username_including_inactive("inactive_m41")
+        assert result is not None
+        assert result.auth_id == user.auth_id
+        assert result.auth_is_active is False
+
 
 @pytest.mark.django_db
 class TestRoleSelectorListRoles:

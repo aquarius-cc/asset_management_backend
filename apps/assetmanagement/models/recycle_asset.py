@@ -24,10 +24,18 @@ class RecycleAssetQuerySet(models.QuerySet["RecycleAsset"]):
             "asset_recordcode__asset_contract_recordcode",
             "asset_recordcode__asset_storage_recordcode",
             "asset_recordcode__asset_manager_recordcode",
+            # 【BF-260 6-5 残余】AssetDetailSerializer 经 employee_serializer 读部门链，补三条完整二级链（同时覆盖一级 FK）
+            "asset_recordcode__asset_entry_person_recordcode__employee_department",
+            "asset_recordcode__asset_applicant_recordcode__employee_department",
+            "asset_recordcode__asset_manager_recordcode__employee_department",
             "operator_employee",
             # BF-260 6-5：recycle_asset_serializers.py:155-156 正访问该二级链，补预加载消 N+1
             "operator_employee__employee_department",
         )
+
+    def with_detail_relations(self) -> "RecycleAssetQuerySet":
+        """【BF-260 6-5 残余】详情专用预加载（prefetch harddisk_sns 反向 many=True）——仅非 list 分支调用"""
+        return self.with_asset_details().prefetch_related("asset_recordcode__harddisk_sns")
 
     def for_list(self) -> "RecycleAssetQuerySet":
         """回收列表页专用"""

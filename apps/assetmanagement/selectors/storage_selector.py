@@ -37,6 +37,11 @@ class StorageSelector:
         return Storage.objects.filter(storage_name=storage_name, is_deleted=False).exists()
 
     @staticmethod
+    def get_by_recordcode(recordcode: str) -> Storage | None:
+        """【BF-260 6-3 残余】按 recordcode 取仓库（显式+隐式软删过滤等价，与 out_asset_service 原谓词逐字一致）"""
+        return Storage.objects.filter(recordcode=recordcode, is_deleted=False).first()
+
+    @staticmethod
     def search_storages_by_keyword(keyword: str) -> QuerySet[Storage]:
         from django.db.models import Q
 

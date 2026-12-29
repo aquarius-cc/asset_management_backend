@@ -49,6 +49,15 @@ class RepairAssetSelector:
         ).exists()
 
     @staticmethod
+    def get_in_progress_repair(asset: Asset) -> RepairAsset | None:
+        """【BF-260 6-3 残余】获取进行中的维修记录实例（谓词逐字照 has_in_progress_repair）"""
+        return RepairAsset.objects.filter(
+            asset_recordcode=asset,
+            repair_status=RepairAsset.RepairStatus.IN_PROGRESS,
+            is_deleted=False,
+        ).first()
+
+    @staticmethod
     def get_by_asset_code(asset_code: str, *, user: Any) -> QuerySet[RepairAsset]:
         qs = RepairAsset.objects.filter(asset_recordcode__asset_code=asset_code, is_deleted=False).select_related(
             "asset_recordcode",

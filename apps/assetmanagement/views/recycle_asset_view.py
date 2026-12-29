@@ -119,8 +119,8 @@ class RecycleAssetViewSet(  # type: ignore[misc]
         if self.action == "list":
             qs = RecycleAssetSelector.get_queryset_for_user(self.request.user)
         else:
-            # 【性能优化】复用模型 QuerySet 的 with_asset_details() 方法
-            qs = RecycleAssetSelector.get_queryset_for_user(self.request.user).with_asset_details()  # type: ignore[attr-defined]
+            # 【BF-260 6-5 残余】详情专用 with_detail_relations（含 prefetch harddisk_sns），list 分支零触碰
+            qs = RecycleAssetSelector.get_queryset_for_user(self.request.user).with_detail_relations()  # type: ignore[attr-defined]
 
         date_from = self.request.query_params.get("recycle_date_from")
         date_to = self.request.query_params.get("recycle_date_to")

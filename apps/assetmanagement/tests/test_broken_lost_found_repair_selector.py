@@ -220,6 +220,42 @@ class TestFoundAssetSelector:
 class TestRepairAssetSelector:
     """维修记录选择器测试类"""
 
+    def test_get_in_progress_repair(self, asset):
+        """【BF-260 6-3 残余】获取进行中的维修记录实例（谓词与 has_in_progress_repair 逐字等价）"""
+        repair = RepairAsset.objects.create(
+            asset_recordcode=asset,
+            repair_status=RepairAsset.RepairStatus.IN_PROGRESS,
+            repair_date="2024-01-01",
+            repair_reason="测试维修",
+        )
+        result = RepairAssetSelector.get_in_progress_repair(asset)
+        assert result is not None
+        assert result.id == repair.id
+        assert result.repair_status == RepairAsset.RepairStatus.IN_PROGRESS
+
+    def test_get_in_progress_repair_no_match(self, asset):
+        """【BF-260 6-3 残余】无进行中维修记录返回 None"""
+        RepairAsset.objects.create(
+            asset_recordcode=asset,
+            repair_status=RepairAsset.RepairStatus.COMPLETED,
+            repair_date="2024-01-01",
+            repair_reason="已完成维修",
+        )
+        result = RepairAssetSelector.get_in_progress_repair(asset)
+        assert result is None
+
+    def test_get_in_progress_repair_soft_deleted_ignored(self, asset):
+        """【BF-260 6-3 残余】软删除的维修记录不计入（is_deleted=False 谓词）"""
+        RepairAsset.objects.create(
+            asset_recordcode=asset,
+            repair_status=RepairAsset.RepairStatus.IN_PROGRESS,
+            repair_date="2024-01-01",
+            repair_reason="测试维修",
+            is_deleted=True,
+        )
+        result = RepairAssetSelector.get_in_progress_repair(asset)
+        assert result is None
+
     def test_get_queryset_for_user(self, asset, user):
         """RBAC 行级过滤 + 批次4/发现4: select_related 掩码断言(with_asset_details 预加载)。"""
         _ = RepairAsset.objects.create(

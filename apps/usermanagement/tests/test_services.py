@@ -112,6 +112,39 @@ class TestEmployeeService:
         assert employee is not None
         assert employee.employee_jobcode == "UTEST"
 
+    def test_get_by_auth_user_id_in(self, db, department):
+        """【BF-260 6-1 残余】base 上按 auth_user_id 取首条，行级隔离由调用方基准保证"""
+        auth_user = AuthUser.objects.create_user(auth_username="AU001", password="Test@12345")
+        emp = Employee.objects.create(
+            employee_jobcode="EMP001", employee_name="绑定员工", employee_department=department, auth_user=auth_user
+        )
+        base_queryset = Employee.objects.filter(employee_department=department)
+        result = EmployeeSelector.get_by_auth_user_id_in(base_queryset, auth_user.auth_id)
+        assert result is not None
+        assert result.id == emp.id
+
+    def test_get_by_auth_user_id_in_no_match(self, db, department):
+        """【BF-260 6-1 残余】base 上无匹配返回 None"""
+        base_queryset = Employee.objects.filter(employee_department=department)
+        result = EmployeeSelector.get_by_auth_user_id_in(base_queryset, 99999)
+        assert result is None
+
+    def test_get_by_jobcode_in(self, db, department):
+        """【BF-260 6-1 残余】base 上按工号取首条"""
+        emp = Employee.objects.create(
+            employee_jobcode="JC001", employee_name="工号员工", employee_department=department
+        )
+        base_queryset = Employee.objects.filter(employee_department=department)
+        result = EmployeeSelector.get_by_jobcode_in(base_queryset, "JC001")
+        assert result is not None
+        assert result.id == emp.id
+
+    def test_get_by_jobcode_in_no_match(self, db, department):
+        """【BF-260 6-1 残余】base 上无匹配工号返回 None"""
+        base_queryset = Employee.objects.filter(employee_department=department)
+        result = EmployeeSelector.get_by_jobcode_in(base_queryset, "NONEXIST")
+        assert result is None
+
     def test_batch_update_sort_updates_and_returns_ordered(self, department):
         """【M-35】写在 Service:两员工排序对调落库,回读按 sort_order 升序"""
         e1 = Employee.objects.create(

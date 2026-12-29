@@ -42,7 +42,9 @@ class TestRecycleAssetSelector:
         二级链；补 operator_employee__employee_department 预加载前该链逐条追加查询（N+1），
         补后恒为 select_related 一次 JOIN。本断言锁定预加载键集合含二级链——
         与 test_broken_lost_found_repair_selector.py::test_get_queryset_for_user 的
-        select_related 键集合断言同范式（稳定，免查询数基线漂移）。"""
+        select_related 键集合断言同范式（稳定，免查询数基线漂移）。
+
+        【BF-260 6-5 残余】扩展断言至三条完整链（entry_person/applicant/manager__employee_department）。"""
         outasset = OutAsset.objects.create(
             asset_recordcode=asset,
             outasset_date="2024-01-01",
@@ -57,10 +59,42 @@ class TestRecycleAssetSelector:
         # 【结构注】select_related 嵌套链挂在父键下：operator_employee → {'employee_department': {}}，
         # 顶层键集合不含二级链字面（直读实证），故断言嵌套形态而非扁平键。
         assert queryset.query.select_related.get("operator_employee", {}).get("employee_department") is not None
+        # 【BF-260 6-5 残余】三条完整链断言（嵌套形态：asset_recordcode → {entry_person/applicant/manager: {employee_department: {}}}）
+        asset_related = queryset.query.select_related.get("asset_recordcode", {})
+        assert asset_related.get("asset_entry_person_recordcode", {}).get("employee_department") is not None
+        assert asset_related.get("asset_applicant_recordcode", {}).get("employee_department") is not None
+        assert asset_related.get("asset_manager_recordcode", {}).get("employee_department") is not None
         # 一级链键保持（零回归：既有预加载不丢失）
         assert "operator_employee" in queryset.query.select_related
         assert "outasset_recordcode" in queryset.query.select_related
         assert "asset_recordcode" in queryset.query.select_related
+
+    def test_with_detail_relations_prefetch_key(self, asset, user, django_assert_num_queries):
+        """【BF-260 6-5 残余】with_detail_relations() 分置锚点：prefetch 仅在详情方法，with_asset_details 不含。
+
+        反向 many=True 的 harddisk_sns 须 prefetch_related 才生效；分置设计锁死——
+        若误移回 with_asset_details()，列表路径每次 +1 查询，本断言红暴露。
+        用查询数断言验证：详情含 prefetch 2 条（1 JOIN + 1 prefetch），基础不含 prefetch 但序列化器
+        仍会触发懒查询（共 2 条），故改为断言 with_detail_relations 有 prefetch 而 with_asset_details 无。"""
+        from apps.assetmanagement.models import HardDiskSN
+
+        outasset = OutAsset.objects.create(asset_recordcode=asset, outasset_date="2024-01-01")
+        recycle = RecycleAsset.objects.create(
+            asset_recordcode=asset, outasset_recordcode=outasset, recycle_asset_date="2024-01-02"
+        )
+        HardDiskSN.objects.create(asset_recordcode=asset, harddisk_sn_code="SN001", harddisk_status="active")
+        # with_detail_relations() 含 prefetch：查询集求值+序列化触发 2 条查询（1 JOIN + 1 prefetch）
+        with django_assert_num_queries(2):
+            detail_qs = RecycleAsset.objects.with_detail_relations().filter(pk=recycle.pk).first()
+            from apps.assetmanagement.serializers.recycle_asset_serializers import RecycleAssetDetailSerializer
+
+            _ = RecycleAssetDetailSerializer(detail_qs).data
+        # 分置锁死：with_detail_relations 的 _prefetch_related 含目标键，with_asset_details 不含
+        detail_qs = RecycleAsset.objects.with_detail_relations()
+        base_qs = RecycleAsset.objects.with_asset_details()
+        # Django QuerySet 内部属性检查（不同版本可能变化，用 repr 字符串包含检查）
+        assert "asset_recordcode__harddisk_sns" in repr(detail_qs._prefetch_related_lookups)
+        assert "asset_recordcode__harddisk_sns" not in repr(base_qs._prefetch_related_lookups)
 
     def test_get_all_asset_recordcodes(self, asset, user):
         """获取所有资产记录码"""
@@ -238,9 +272,12 @@ class TestWasteAssetSelector:
         queryset = WasteAssetSelector.get_by_asset_code("A001", user=full_scope_user)
         assert queryset.count() == 1
 
-    def test_get_statistics_aggregates(self, asset, user, full_scope_user):
+    def test_get_statistics_aggregates(self, asset, user, full_scope_user, django_assert_num_queries):
         """【BF-260 6-1】get_statistics 聚合单源：total/current_year/monthly 三键口径
-        （查询集由调用方传入，本方法仅聚合，零行为变更）。"""
+        （查询集由调用方传入，本方法仅聚合，零行为变更）。
+
+        【BF-260 6-1 残余】total/current_year 合并单 aggregate，3→2 条 SQL（monthly 分布独立 1 条）。
+        补合并前为 3 条红，合并后恒 2 条绿。"""
         from django.utils import timezone
 
         damaged = DamagedAsset.objects.create(asset_recordcode=asset)
@@ -251,7 +288,8 @@ class TestWasteAssetSelector:
             waste_asset_date=f"{current_year}-01-15",
         )
         queryset = WasteAsset.objects.filter(is_deleted=False)
-        stats = WasteAssetSelector.get_statistics(queryset)
+        with django_assert_num_queries(2):
+            stats = WasteAssetSelector.get_statistics(queryset)
         assert stats["total_waste"] == 1
         assert stats["current_year_count"] == 1
         assert stats["monthly_distribution"] == {1: 1}

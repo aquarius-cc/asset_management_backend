@@ -7,7 +7,7 @@
 from datetime import date
 from typing import Any
 
-from django.db.models import Count, QuerySet
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
 from apps.assetmanagement.models import WasteAsset
@@ -76,9 +76,11 @@ class WasteAssetSelector:
             {"total_waste": 总数, "current_year_count": 本年数, "monthly_distribution": {月份: 数量}}
             键与 WasteAssetStatisticsDataSchema / View success_response 逐一对应。
         """
-        total = queryset.count()
+        # 【BF-260 6-1 残余】total/current_year 合并单 aggregate（3→2 条 SQL），口径不变
         current_year = timezone.now().year
-        current_year_count = queryset.filter(waste_asset_date__year=current_year).count()
+        totals = queryset.aggregate(
+            total=Count("id"), current_year=Count("id", filter=Q(waste_asset_date__year=current_year))
+        )
 
         monthly: dict[int, int] = {}
         for item in (
@@ -89,4 +91,8 @@ class WasteAssetSelector:
         ):
             monthly[item["waste_asset_date__month"]] = item["count"]
 
-        return {"total_waste": total, "current_year_count": current_year_count, "monthly_distribution": monthly}
+        return {
+            "total_waste": totals["total"],
+            "current_year_count": totals["current_year"],
+            "monthly_distribution": monthly,
+        }

@@ -52,6 +52,14 @@ class AuthUserSelector:
             return None
 
     @staticmethod
+    def get_by_username_including_inactive(auth_username: str) -> AuthUser | None:
+        """【BF-260 6-3 残余】按工号取用户（含禁用，保留 .get() 形态——同名多条 MultipleObjectsReturned 上抛是原行为）"""
+        try:
+            return AuthUser.objects.get(auth_username=auth_username)
+        except AuthUser.DoesNotExist:
+            return None
+
+    @staticmethod
     def list_active_users() -> QuerySet[AuthUser]:
         """
         获取所有激活用户

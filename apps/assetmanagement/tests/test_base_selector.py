@@ -58,6 +58,24 @@ class TestStorageSelector:
         queryset = StorageSelector.search_storages_by_keyword("测试")
         assert queryset.count() == 1
 
+    def test_get_by_recordcode(self, storage):
+        """【BF-260 6-3 残余】按 recordcode 取仓库（显式+隐式软删过滤等价）"""
+        result = StorageSelector.get_by_recordcode(storage.recordcode)
+        assert result is not None
+        assert result.recordcode == storage.recordcode
+        assert result.storage_code == "S001"
+
+    def test_get_by_recordcode_not_found(self):
+        """【BF-260 6-3 残余】recordcode 不存在返回 None"""
+        result = StorageSelector.get_by_recordcode("NONEXIST")
+        assert result is None
+
+    def test_get_by_recordcode_soft_deleted_not_returned(self, storage):
+        """【BF-260 6-3 残余】软删除的仓库不返回（is_deleted=False 谓词）"""
+        storage.delete()  # BaseModel.delete() 是软删除
+        result = StorageSelector.get_by_recordcode(storage.recordcode)
+        assert result is None
+
 
 @pytest.mark.django_db
 class TestContractSelector:

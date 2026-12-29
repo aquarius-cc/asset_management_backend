@@ -6,6 +6,9 @@
   （切断根部门聚合放大的无界查询 OOM 面）；未超限 → 200 且 employees_count 口径不变。
 - 6-1：状态过滤下沉 EmployeeSelector.get_employees_by_department_instance(status=...)
   单源后，端点 ?status= 过滤语义与 400 白名单校验逐字不变（校验仍在视图边界）。
+- 6-1 残余：get_employees_by_department_instance 预加载 employee_department——
+  EmployeeSerializer 每行读部门三字段，缺预加载时逐人追加查询（N+1，上限 500 下
+  最高 501 次）；补预加载后 count + 序列化恒定 2 条。
 
 分页跨端改造（响应结构变更）另批登记 §1.3 待批残余——本文件仅锁定上限兜底与
 过滤下沉的零行为变更面。
@@ -19,7 +22,9 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.usermanagement.employee_serializers import EmployeeSerializer
 from apps.usermanagement.models import Department, Employee, EmployeeRole, EmployeeStatus
+from apps.usermanagement.selectors import EmployeeSelector
 from apps.usermanagement.views.department_view import MAX_DEPARTMENT_EMPLOYEES
 
 
@@ -142,3 +147,35 @@ class TestDepartmentEmployeesStatusFilter:
         response = _get(admin, url + "?status=bogus")
         assert response.status_code == 400, response.status_code
         assert "有效值为" in response.data["message"]
+
+
+@pytest.mark.django_db
+class TestDepartmentEmployeesNoNPlusOne:
+    """6-1 残余：get_employees_by_department_instance 预加载 employee_department（N+1 回归锚）
+
+    EmployeeSerializer:25-31 每行读 employee_department 三字段（department_code/
+    department_name/level）；缺 select_related 时逐人追加查询（N+1，MAX_DEPARTMENT_
+    EMPLOYEES=500 上限下最高 501 次）。补预加载后 count + 序列化恒定 2 条。
+
+    范式出处（仓内 django_assert_num_queries 四先例）：test_asset_grouped_view.py:258、
+    test_check_data_consistency.py:46、test_perf_select_related.py:50、
+    test_department_tree_perf.py:38-68。selector 级断言避开端点 auth/session 噪声。
+    """
+
+    def test_count_plus_serialize_constant_two_queries(self, limit_dept, django_assert_num_queries):
+        """2 员工：qs.count() + EmployeeSerializer(many=True).data 恒 2 条查询（补预加载前 2+N 红）"""
+        for index in range(2):
+            Employee.objects.create(
+                employee_jobcode=f"NPO-{index:04d}",
+                employee_name=f"员工{index}",
+                employee_department=limit_dept,
+                role=EmployeeRole.REGULAR_USER,
+                employee_status=EmployeeStatus.ACTIVE,
+                employee_phone=_phone(),
+            )
+        queryset = EmployeeSelector.get_employees_by_department_instance(limit_dept)
+        with django_assert_num_queries(2):
+            assert queryset.count() == 2
+            rows = EmployeeSerializer(queryset, many=True).data
+        assert len(rows) == 2
+        assert {row["employee_department_code"] for row in rows} == {"DEPT-LIMIT"}

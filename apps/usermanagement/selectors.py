@@ -195,10 +195,22 @@ class EmployeeSelector:
         Returns:
             员工查询集
         """
-        queryset = Employee.objects.filter(employee_department=department)
+        # 【BF-260 6-1 残余】预加载 employee_department——EmployeeSerializer 每行读部门三字段，
+        # 缺预加载时逐人追加查询（N+1，上限 500 下最高 501 次）。同 get_active_employees 先例。
+        queryset = Employee.objects.filter(employee_department=department).select_related("employee_department")
         if status:
             queryset = queryset.filter(employee_status=status)
         return queryset
+
+    @staticmethod
+    def get_by_auth_user_id_in(base: QuerySet[Employee], auth_user_id: int) -> Employee | None:
+        """【BF-260 6-1 残余】base 上按 auth_user_id 取首条（行级隔离由调用方保证）"""
+        return base.filter(auth_user_id=auth_user_id).first()
+
+    @staticmethod
+    def get_by_jobcode_in(base: QuerySet[Employee], jobcode: str) -> Employee | None:
+        """【BF-260 6-1 残余】base 上按工号取首条（行级隔离由调用方保证）"""
+        return base.filter(employee_jobcode=jobcode).first()
 
     @staticmethod
     def get_active_employees() -> QuerySet[Employee]:

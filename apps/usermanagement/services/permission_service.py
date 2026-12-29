@@ -21,6 +21,7 @@ user_has_permission 因 G1-B 收敛已删除,查询路径统一走 get_effective
 from typing import Any
 
 from apps.authusermanagement.models import AuthUser
+from apps.authusermanagement.selectors import AuthUserSelector
 from apps.usermanagement.permission_selector import PermissionSelector
 from core.department_scope import is_no_department_dept_scoped
 
@@ -77,11 +78,10 @@ class PermissionService:
 
         AuthUser 无 is_deleted 字段(P1-6),不存在时返回 None 而非抛异常,
         供调用方按"无认证账号 → 空权限"语义处理。
+
+        【BF-260 6-3 残余】改调 AuthUserSelector.get_by_username_including_inactive 单源。
         """
-        try:
-            return AuthUser.objects.get(auth_username=auth_username)
-        except AuthUser.DoesNotExist:
-            return None
+        return AuthUserSelector.get_by_username_including_inactive(auth_username)
 
     @staticmethod
     def _fallback_role_permissions(user: Any) -> list[str]:

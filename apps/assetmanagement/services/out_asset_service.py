@@ -10,7 +10,7 @@ from django.db import transaction
 
 from apps.assetmanagement.audit import AuditLogger
 from apps.assetmanagement.models import Asset, OutAsset
-from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector, RecycleAssetSelector
+from apps.assetmanagement.selectors import AssetSelector, OutAssetSelector, RecycleAssetSelector, StorageSelector
 from apps.assetmanagement.services.employee_fk_guard import _ensure_employees_not_deleted, resolve_for_degrade
 from apps.assetmanagement.state_machine import AssetFSM, InvalidTransitionError
 from core.batch_mixins import BatchOperationMixin
@@ -409,9 +409,8 @@ class OutAssetService:
 
         # 恢复仓库(仅当原状态为 in_store 时,从快照恢复)
         if previous_status == Asset.AssetStatus.IN_STORE and snapshot.get("asset_storage_recordcode"):
-            from apps.assetmanagement.models import Storage
-
-            storage = Storage.objects.filter(recordcode=snapshot["asset_storage_recordcode"]).first()
+            # 【BF-260 6-3 残余】改调 StorageSelector.get_by_recordcode 单源（显式+隐式软删等价）
+            storage = StorageSelector.get_by_recordcode(snapshot["asset_storage_recordcode"])
             if storage:
                 asset.asset_storage_recordcode = storage
                 update_fields.append("asset_storage_recordcode")

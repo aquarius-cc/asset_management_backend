@@ -101,6 +101,12 @@ class ContractViewSet(
 
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["contract_type", "contract_status"]
+    # [BF-274] SearchFilter 消费面（P1 残余销项）：列表与导出共用 ?search=（FilteredExportMixin
+    # 的 get_export_queryset 恒等于 filter_queryset(_export_base_queryset)），补声明即双侧对称。
+    # 字段对齐 admin/asset_admin.py:74（合同后台检索口径）：编码/名称/供应商均为本表 CharField，
+    # 零跨表 JOIN。list/export 经 _CONTRACT_READ_OVERRIDES 与 export_excel 局部覆写仍收口
+    # IsSystemAdmin（BF-127/OP-04），本行不放宽任何权限面。
+    search_fields = ["contract_code", "contract_name", "supplier_name"]
     ordering_fields = ["contract_code", "contract_start_date", "contract_amount"]
     ordering = ["-created_at"]
 

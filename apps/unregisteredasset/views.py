@@ -143,6 +143,23 @@ class UnregisteredAssetViewSet(  # type: ignore[misc]
     # filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["scenario_type", "approval_status", "discovery_person", "related_asset"]
+    # [BF-274] SearchFilter 消费面（P1 残余销项）：列表与导出共用 ?search=，补声明即双侧对称
+    # （FilteredExportMixin 不变量 1）。**全部为本表字段**，刻意不写
+    # discovery_person__employee_name / __employee_jobcode 跨表键：discovery_person 为
+    # DO_NOTHING 必填 FK（models.py:153-160），员工被物理删除后悬空，跨表 icontains 的
+    # JOIN 会静默丢行（BF-230 快照列即为此而设）。改用同表快照列
+    # discovery_person_name_snapshot / discovery_person_jobcode_snapshot（models.py:166-181，
+    # save() 单点派生），同表查询无 JOIN 行丢失风险，且存量 NULL 行仅表现为「搜不到」而非「行消失」。
+    # 权限面不动：list/export 仍经 _ACTION_PERMISSION_OVERRIDES 与局部覆写收口 IsAssetAdminOrAbove。
+    search_fields = [
+        "unregistered_code",
+        "asset_name",
+        "asset_brand",
+        "asset_specification",
+        "discovery_location",
+        "discovery_person_name_snapshot",
+        "discovery_person_jobcode_snapshot",
+    ]
     ordering_fields = ["unregistered_code", "asset_name"]
     # AUD-46: 视图默认序补 -id 决胜键 (M-02 同型)。-id 仅入默认序、不入
     # ordering_fields —— 视图默认序不受其约束, 避免扩大客户端可排序面 (契约变更)。

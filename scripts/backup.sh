@@ -8,10 +8,11 @@ set -euo pipefail
 [ -f /backup_status.sh ] && . /backup_status.sh || true
 
 # 退出处理：无论成功/失败/跳过，写入状态（跳过由 _BACKUP_SKIP 标记）
+# BF-273: 显式传 pg 通道——本脚本是唯一刷新 legacy backup_last_success_timestamp 的域
 _backup_exit_handler () {
   local _rc=$?
   if [ -n "${_BACKUP_SKIP:-}" ]; then return 0; fi
-  backup_status_write "$_rc"
+  backup_status_write "$_rc" pg
 }
 trap _backup_exit_handler EXIT
 
@@ -40,11 +41,15 @@ if command -v flock >/dev/null 2>&1; then
 fi
 
 DUMP_FILE="$BACKUP_DIR/full_$DATE.dump"
+# BF-273: 原子写——先写 .tmp 再 mv, 防季度演练(crontab 季度行 ls full_*.dump)读到半写文件;
+# 失败保留 .tmp 不影响 find full_*.dump 清理(glob 不匹配 .dump.tmp 后缀)
+DUMP_TMP="$DUMP_FILE.tmp"
 
 # 全量备份
 PGPASSWORD="$DB_PASSWORD" pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" \
   --format=custom \
-  "$DB_NAME" > "$DUMP_FILE"
+  "$DB_NAME" > "$DUMP_TMP"
+mv -f "$DUMP_TMP" "$DUMP_FILE"
 
 # 清理过期备份
 find "$BACKUP_DIR" -name "full_*.dump" -mtime +"$RETENTION_DAYS" -delete

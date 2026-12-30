@@ -87,11 +87,14 @@ class NotificationConsumer(AsyncWebsocketConsumer):
             return
         self.user = user
 
-        await self.channel_layer.group_add(self.group_name, self.channel_name)
         # 【BF-002 修复】前端以 subprotocol 方式传入 JWT(useNotification.ts), RFC 6455
         # 要求服务器握手响应必须回显所选子协议, 否则浏览器直接掐断连接。
         # 此处回显认证通过的 token 本身; 未通过认证的连接已在上方 close() 返回。
         await self.accept(subprotocol=self._extract_token())
+        # 【BF-273】group_add 后置到 accept 之后: 避免 accept 失败路径下连接已入组的
+        # 卫生性修正(越权连接在上方认证段已提前 return, 不会执行到这里; 微窗口内
+        # 组播可能漏投, 无安全影响)。不改 accept-then-close 策略——那会给越权连接建握手。
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
 
         await self.send(
             text_data=json.dumps(

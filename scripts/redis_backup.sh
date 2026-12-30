@@ -11,10 +11,12 @@ set -euo pipefail
 [ -f /backup_status.sh ] && . /backup_status.sh || true
 
 # 退出处理：无论成功/失败/跳过，写入状态（跳过由 _BACKUP_SKIP 标记）
+# BF-273: 显式传 redis 通道——写 backup_redis_last_success_timestamp/backup_redis_failures_total,
+# 不再刷新 legacy backup_last_success_timestamp(pg 域专属, BF-273 语义收窄)
 _backup_exit_handler () {
   local _rc=$?
   if [ -n "${_BACKUP_SKIP:-}" ]; then return 0; fi
-  backup_status_write "$_rc"
+  backup_status_write "$_rc" redis
 }
 trap _backup_exit_handler EXIT
 
@@ -39,13 +41,18 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-AUTH_ARGS=()
-[ -n "$REDIS_PASSWORD" ] && AUTH_ARGS=(-a "$REDIS_PASSWORD" --no-auth-warning)
+# BF-273: REDISCLI_AUTH 环境变量替代 -a 命令行传密(避免密码入 ps 进程列表泄露);
+# 空密码时显式 unset, 防外部环境残留 REDISCLI_AUTH 造成空值认证副作用
+if [ -n "$REDIS_PASSWORD" ]; then
+  export REDISCLI_AUTH="$REDIS_PASSWORD"
+else
+  unset REDISCLI_AUTH
+fi
 
 RDB_FILE="$BACKUP_DIR/redis_$DATE.rdb"
 
 # 远程拉取快照: redis-cli --rdb 触发安全快照传输, 不进容器、不阻塞写
-redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" "${AUTH_ARGS[@]}" --rdb "$RDB_FILE" >/dev/null
+redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" --rdb "$RDB_FILE" >/dev/null
 [ -s "$RDB_FILE" ] || { echo "❌ RDB 文件为空: $RDB_FILE"; exit 1; }
 
 # --- 可读性验证: postgres 镜像无 redis-check-rdb, 改用魔数+尺寸双重校验 ---

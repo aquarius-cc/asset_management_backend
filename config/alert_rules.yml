@@ -196,6 +196,119 @@ groups:
           summary: "备份状态指标缺失(textfile 链路未生效)"
           description: "30 分钟内未采集到 backup_last_success_timestamp, BackupOverdue/BackupFailed 处于静默休眠"
 
+      # ===========================================================================
+      # BF-273 (2026-12-30) 备份域逾期/缺失分离告警——九条新增, 既有三规则
+      # (BackupOverdue/BackupFailed/BackupMetricsMissing) 一字不改。
+      #
+      # 宽限期铁律: for = 最大预期执行周期 + 容错宽限(覆盖网络抖动/节点重启/手动延迟执行):
+      #   - verify 域: 周检周期 7d + 容错 1d = 8d
+      #   - drill 域: 季度演练周期 90d + 容错 5d = 95d
+      #   - redis/media 日频域: 周期 1d + 容错 24h = 2d(for: 1d 恰等于周期,
+      #     部署时刻错过当日 cron 时会在首跑前误报, 故取 2d)
+      #   - BackupTextfileStale: 文件级最后防线, 7d + 1d = 8d 与 verify 对齐
+      #
+      # 设计原则:
+      #   - 不采用部署时播种假戳(避免数据污染与部署脆弱性); 时间戳键按需写入、
+      #     严禁缺失补 0(backup_status.sh 契约), 否则 time() - 0 立即为真致首告提前误触发
+      #   - absent() 仅用于检测「长期未运行/采集链路失效」; 短期失败由 BackupFailed
+      #     聚合指标捕获(backup_failures_total 全域递增), 不依赖各域时间戳
+      #   - 逾期与缺失分离: textfile 会持续暴露旧值, absent 单条覆盖不了
+      #     「文件在但戳长期不刷新」, 故各域逾期(time()-戳)与缺失(absent)双规则并行
+      #   - BackupTextfileStale 为文件级 mtime 最后一道防线: 任何域成功/失败都会
+      #     重写 backup_status.prom, mtime 长期不动 = 全部备份域脚本停摆或写盘失效
+      # ===========================================================================
+
+      # --- verify 域(周检 backup_verify.sh, 周日 03:30) ---
+      - alert: BackupVerifyOverdue
+        expr: time() - backup_verify_last_success_timestamp > 7 * 86400
+        for: 1d
+        labels:
+          severity: warning
+        annotations:
+          summary: "备份周检已逾期"
+          description: "距离上次成功周检已超过 7 天 + 1d 宽限 (周期 7d + 容错 1d = 8d 铁律)"
+
+      - alert: BackupVerifyMetricMissing
+        expr: absent(backup_verify_last_success_timestamp)
+        for: 8d
+        labels:
+          severity: warning
+        annotations:
+          summary: "备份周检成功戳缺失"
+          description: "8 天内未出现 backup_verify_last_success_timestamp (首次 cron 前宽限 8d; 首跑前的失败由 BackupFailed 聚合捕获)"
+
+      # --- drill 域(季度演练 restore_test.sh, 季度首日 04:00) ---
+      - alert: BackupRestoreDrillOverdue
+        expr: time() - backup_drill_last_success_timestamp > 90 * 86400
+        for: 5d
+        labels:
+          severity: warning
+        annotations:
+          summary: "恢复演练已逾期"
+          description: "距离上次成功演练已超过 90 天 + 5d 宽限 (周期 90d + 容错 5d = 95d 铁律)"
+
+      - alert: BackupRestoreDrillMetricMissing
+        expr: absent(backup_drill_last_success_timestamp)
+        for: 95d
+        labels:
+          severity: warning
+        annotations:
+          summary: "恢复演练成功戳缺失"
+          description: "95 天内未出现 backup_drill_last_success_timestamp (首次 cron 前宽限 95d; crontab 空备份守卫分支不调演练也不写戳, 由本规则与 BackupOverdue 兜底)"
+
+      # --- redis 域(日频 RDB 归档 redis_backup.sh, 每日 02:30) ---
+      - alert: BackupRedisOverdue
+        expr: time() - backup_redis_last_success_timestamp > 90000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis RDB 备份已逾期"
+          description: "距离上次成功 RDB 归档已超过 25 小时 (90000s, 对齐 pg 域 BackupOverdue 口径)"
+
+      - alert: BackupRedisMetricMissing
+        expr: absent(backup_redis_last_success_timestamp)
+        for: 2d
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis RDB 备份成功戳缺失"
+          description: "2 天内未出现 backup_redis_last_success_timestamp (日频周期 1d + 容错 24h = 2d 铁律; 首跑前的失败由 BackupFailed 聚合捕获)"
+
+      # --- media 域(日频媒体归档 media_backup.sh, 每日 03:00) ---
+      - alert: BackupMediaOverdue
+        expr: time() - backup_media_last_success_timestamp > 90000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "媒体归档已逾期"
+          description: "距离上次成功媒体归档已超过 25 小时 (90000s, 对齐 pg 域 BackupOverdue 口径)"
+
+      - alert: BackupMediaMetricMissing
+        expr: absent(backup_media_last_success_timestamp)
+        for: 2d
+        labels:
+          severity: warning
+        annotations:
+          summary: "媒体归档成功戳缺失"
+          description: "2 天内未出现 backup_media_last_success_timestamp (日频周期 1d + 容错 24h = 2d 铁律; 首跑前的失败由 BackupFailed 聚合捕获)"
+
+      # --- 文件级最后防线(backup_status.prom mtime) ---
+      # 阈值口径: 7d(周期) + 1d(宽限) = 8d, 与 BackupVerifyOverdue 对齐。
+      # 标签名待实机核对后填写: 本机无 node_exporter, 部署窗口执行
+      #   curl -s http://<node_ip>:9100/metrics | grep node_textfile_mtime_seconds
+      # 确认标签是 file 还是 filename 后替换下方占位标签; 写错标签会静默匹配空集,
+      # 实机核对完成前本规则关联部署断言不得关闭(BF-273 部署窗口断言项)。
+      - alert: BackupTextfileStale
+        expr: time() - node_textfile_mtime_seconds{LABEL_PLACEHOLDER_TBD="backup_status.prom"} > 7 * 86400
+        for: 1d
+        labels:
+          severity: warning
+        annotations:
+          summary: "备份状态文件长期未更新"
+          description: "backup_status.prom mtime 超过 8 天未变 (全部备份域脚本停摆或 textfile 写盘失效; 标签名 file/filename 待实机核对)"
+
   # M-5D 证书到期告警: 依赖 blackbox_exporter (M-5B 完成后部署)
   - name: asset_mgmt_tls_alerts
     rules:

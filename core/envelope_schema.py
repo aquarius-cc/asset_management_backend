@@ -50,13 +50,16 @@ NON_ENVELOPE_OPERATIONS = frozenset(
     }
 )
 
-# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx，现余 17 条）：运行时未定态
+# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx，现余 16 条）：运行时未定态
 # （auth 五案待 P1 显式收编；department/role 等待 P2 运行时批次逐个直证后显式 schema 化；
 # v1_notifications_retrieve 已随 D-17/BF-253 收口移出——列表端点显式 schema 化 +
 # 双向护栏 apps/notification/tests/test_notification_openapi_contract.py 锁定；
 # v1_notifications_read_all_create / v1_notifications_unread_count_retrieve /
 # v1_notifications_read_create 三条随 D-17 残留边界 / BF-264 移出——各端点
-# @extend_schema 声明 data 载荷 + 同一护栏文件双向锁定，20→17）。
+# @extend_schema 声明 data 载荷 + 同一护栏文件双向锁定，20→17；
+# department_employees_list 随 BF-265 ①A 分页改造移出——D′ 显式 schema 单源
+# （apps/usermanagement/pagination.py department_employees_response_schema）+
+# 契约锁 apps/usermanagement/tests/test_department_employees_pagination.py，17→16）。
 # 本批次原则为零新增失真：一律跳过，不臆造 body，不包信封。
 ENVELOPE_NO_BODY_OPERATIONS = frozenset(
     {
@@ -72,7 +75,6 @@ ENVELOPE_NO_BODY_OPERATIONS = frozenset(
         "department_tree",
         "department_children",
         "department_descendants",
-        "department_employees_list",
         "department_move",
         "department_path",
         "role_permissions",

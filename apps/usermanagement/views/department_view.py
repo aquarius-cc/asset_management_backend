@@ -2,7 +2,7 @@
 部门管理视图
 """
 
-from typing import Any
+from typing import Any, cast
 
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -16,6 +16,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from apps.usermanagement.models import Department, EmployeeStatus
+from apps.usermanagement.pagination import DepartmentEmployeePagination, department_employees_response_schema
 from apps.usermanagement.selectors import DepartmentSelector, EmployeeSelector
 from apps.usermanagement.serializers import (
     DepartmentBatchCreateSerializer,
@@ -27,8 +28,8 @@ from apps.usermanagement.serializers import (
 )
 from apps.usermanagement.services import DepartmentService
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
+from core.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from core.department_scope import is_department_visible
-from core.exceptions import AppValidationError
 from core.mixins import LoggingMixin, ResponseWrapperMixin
 from core.pagination import CustomPageNumberPagination
 from core.permissions import IsSystemAdmin
@@ -36,9 +37,12 @@ from utils.response_utils import error_response, success_response
 from utils.user_utils import resolve_operator
 
 
-#: 【BF-260 6-7】部门员工列表数量上限——切断根部门聚合放大的无界查询 OOM 面。
-#: 超限返 400 DEPARTMENT_EMPLOYEES_EXCEEDED；分页跨端改造（响应结构变更）另批 §1.3 待批。
-MAX_DEPARTMENT_EMPLOYEES = 500
+#: 【BF-265】include_descendants 合法值集（小写归一后比对；缺省 false）
+_VALID_BOOLEAN_PARAMS = ("true", "false")
+
+#: 【BF-265】employees 端点 200 响应 schema——D′ 显式单源（分页类方法产出，
+#: import 期求值无副作用；不手写信封字面量，漂移面收敛 DepartmentEmployeePagination）
+_EMPLOYEES_RESPONSE_SCHEMA = department_employees_response_schema()
 
 
 class DepartmentViewSet(
@@ -60,6 +64,11 @@ class DepartmentViewSet(
     queryset = Department.objects.select_related("parent")
     serializer_class = DepartmentSerializer
     pagination_class = CustomPageNumberPagination
+
+    #: 【BF-265】employees action 经 is_department_visible 校验后的部门实例（每请求独立赋值）。
+    #: DepartmentEmployeePagination.paginate_queryset 从此读取（fail-closed：缺失即抛错），
+    #: 响应阶段复用，禁二次 get_object（重复查询 + 重复权限检查）。
+    department_context: Department | None = None
 
     def get_serializer_class(self):  # type: ignore[no-untyped-def]
         """【BF-204】create 使用可写 parent_department_code 的子序列化器;
@@ -125,7 +134,7 @@ class DepartmentViewSet(
     @extend_schema(
         operation_id="department_employees_list",
         summary="获取部门员工列表",
-        description="获取指定部门下的所有员工列表,支持按状态筛选",
+        description="分页获取指定部门(可选含子树)下的员工列表,支持按状态筛选。BF-265 ①A 增量分页:8 键 data 载荷",
         parameters=[
             OpenApiParameter(
                 name="status",
@@ -134,9 +143,32 @@ class DepartmentViewSet(
                 description="员工状态筛选(可选):active-在职, left-离职, retirement-退休",
                 required=False,
             ),
+            OpenApiParameter(
+                name="include_descendants",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                description="是否聚合子树员工(可选,缺省 false):true/false 大小写不敏感,其余值 400",
+                required=False,
+            ),
+            OpenApiParameter(
+                name="page",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description=f"页码(可选,缺省 1);无分页参数时强制第 1 页(单页上限 {MAX_PAGE_SIZE})",
+                required=False,
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description=f"每页条数(可选,缺省 {DEFAULT_PAGE_SIZE},上限 {MAX_PAGE_SIZE},超限静默夹取)",
+                required=False,
+            ),
         ],
         responses={
-            200: OpenApiResponse(description="成功获取员工列表"),
+            # 【BF-265 D′】200 响应 schema 从分页类单源派生(import 期求值,见 _EMPLOYEES_RESPONSE_SCHEMA);
+            # 不手写信封字面量(OS-8 防双重包裹由 _schema_is_envelope 判定路径承载)
+            200: OpenApiResponse(description="成功获取员工列表(8 键分页信封)", response=_EMPLOYEES_RESPONSE_SCHEMA),
             404: OpenApiResponse(description="部门不存在"),
         },
         tags=["部门管理"],
@@ -144,15 +176,25 @@ class DepartmentViewSet(
     @action(detail=True, methods=["get"], url_path="employees")
     def employees(self, request: Any, department_code: str | None = None) -> Response:
         """
-        获取指定部门下的所有员工(支持状态筛选)
+        分页获取指定部门(可选含子树)下的员工列表
+
+        【BF-265 ①A/②(i)/③(a)】响应为 8 键 data 载荷(department/employees_count/
+        employees/page/page_size/total_pages/next/previous,单源
+        apps.usermanagement.pagination.DEPARTMENT_EMPLOYEE_DATA_KEYS);
+        无分页参数强制第 1 页;根部门聚合走 include_descendants 后端子树单查询
+        (替代前端逐子部门 N 次请求)。
 
         Query Parameters:
             status: 员工状态筛选(可选): active/left/retirement
+            include_descendants: 子树聚合(可选,缺省 false): true/false 大小写不敏感,其余 400
+            page / page_size: 分页参数(可选,缺省第 1 页 / DEFAULT_PAGE_SIZE,上限 MAX_PAGE_SIZE)
         """
         department: Department = self.get_object()
         # BF-170 OP-01:员工域行级隔离——越权访问与部门不存在同形 404(不泄露存在性)
         if not is_department_visible(department.department_code, request.user):
             raise Http404("部门不存在")
+        # 【BF-265】已校验部门实例注入分页类通道(fail-closed:缺失即抛错,禁二次 get_object)
+        self.department_context = department
 
         status_filter: str | None = request.query_params.get("status")
         if status_filter:
@@ -162,27 +204,31 @@ class DepartmentViewSet(
                     message=f"无效的状态值: {status_filter},有效值为: {', '.join(valid_statuses)}",
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
-        # 【BF-260 6-1】状态过滤下沉 EmployeeSelector 单源（校验仍在视图边界，400 语义保留）
-        employees = EmployeeSelector.get_employees_by_department_instance(department, status=status_filter)
 
-        # 【BF-260 6-7】部门员工数量上限兜底——切断根部门聚合放大的无界查询 OOM 面；
-        # 分页跨端改造（响应结构变更）另批登记 §1.3 待批残余
-        employee_count = employees.count()
-        if employee_count > MAX_DEPARTMENT_EMPLOYEES:
-            raise AppValidationError(
-                detail=f"部门 {department.department_code} 员工数 {employee_count} 超过上限 {MAX_DEPARTMENT_EMPLOYEES}，请使用分页或缩小筛选范围",
-                error_code="DEPARTMENT_EMPLOYEES_EXCEEDED",
-            )
+        # 【BF-265】include_descendants 解析:缺省 false;true/false 大小写不敏感;其余 400
+        include_descendants_raw = request.query_params.get("include_descendants")
+        include_descendants = False
+        if include_descendants_raw is not None:
+            normalized = include_descendants_raw.strip().lower()
+            if normalized not in _VALID_BOOLEAN_PARAMS:
+                return error_response(
+                    message=f"无效的 include_descendants 值: {include_descendants_raw},有效值为: true, false",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            include_descendants = normalized == "true"
 
-        serializer = EmployeeSerializer(employees, many=True)
-        return success_response(
-            data={
-                "department": DepartmentSerializer(department).data,
-                "employees_count": employee_count,
-                "employees": serializer.data,
-            },
-            message="查询成功",
+        # 【BF-260 6-1/BF-265 ③(a)】状态过滤+子树聚合+行级隔离下沉 EmployeeSelector 单源
+        # (status 合法值校验仍在视图边界,400 语义保留;user kw-only 必填 B15/G-12)
+        employees = EmployeeSelector.get_employees_by_department_instance(
+            department, status=status_filter, user=request.user, include_descendants=include_descendants
         )
+
+        # 【BF-265 ①A】局部实例化专用分页类(类级 pagination_class 供部门列表,保持不动);
+        # view=self 显式传入——@action(detail=True) 不走 ListModelMixin.list
+        paginator = DepartmentEmployeePagination()
+        page = paginator.paginate_queryset(employees, request, view=self)
+        serializer = EmployeeSerializer(page, many=True)
+        return cast("Response", paginator.get_paginated_response(serializer.data))
 
     # ==================== 部门树形结构相关接口 ====================
 

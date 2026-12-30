@@ -14522,7 +14522,7 @@
         "/api/v1/users/departments/{department_code}/employees/": {
             "get": {
                 "operationId": "department_employees_list",
-                "description": "获取指定部门下的所有员工列表,支持按状态筛选",
+                "description": "分页获取指定部门(可选含子树)下的员工列表,支持按状态筛选。BF-265 ①A 增量分页:8 键 data 载荷",
                 "summary": "获取部门员工列表",
                 "parameters": [
                     {
@@ -14534,6 +14534,30 @@
                             "description": "部门唯一标识编码"
                         },
                         "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "include_descendants",
+                        "schema": {
+                            "type": "boolean"
+                        },
+                        "description": "是否聚合子树员工(可选,缺省 false):true/false 大小写不敏感,其余值 400"
+                    },
+                    {
+                        "in": "query",
+                        "name": "page",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "页码(可选,缺省 1);无分页参数时强制第 1 页(单页上限 100)"
+                    },
+                    {
+                        "in": "query",
+                        "name": "page_size",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "每页条数(可选,缺省 20,上限 100,超限静默夹取)"
                     },
                     {
                         "in": "query",
@@ -14554,7 +14578,74 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "成功获取员工列表"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "department": {
+                                                    "$ref": "#/components/schemas/DepartmentSerializer"
+                                                },
+                                                "employees_count": {
+                                                    "type": "integer",
+                                                    "example": 100
+                                                },
+                                                "employees": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/EmployeeSerializer"
+                                                    }
+                                                },
+                                                "page": {
+                                                    "type": "integer",
+                                                    "example": 1
+                                                },
+                                                "page_size": {
+                                                    "type": "integer",
+                                                    "example": 20
+                                                },
+                                                "total_pages": {
+                                                    "type": "integer",
+                                                    "example": 5
+                                                },
+                                                "next": {
+                                                    "type": "string",
+                                                    "nullable": true,
+                                                    "example": "http://api.example.com/users/?page=2&page_size=20"
+                                                },
+                                                "previous": {
+                                                    "type": "string",
+                                                    "nullable": true,
+                                                    "example": null
+                                                }
+                                            },
+                                            "required": [
+                                                "department",
+                                                "employees_count",
+                                                "employees",
+                                                "page",
+                                                "page_size",
+                                                "total_pages",
+                                                "next",
+                                                "previous"
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "description": "成功获取员工列表(8 键分页信封)"
                     },
                     "404": {
                         "description": "部门不存在"

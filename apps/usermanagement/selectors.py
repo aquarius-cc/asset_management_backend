@@ -178,9 +178,15 @@ class EmployeeSelector:
         return get_employee_scoped_queryset_for_user(user, EmployeeSelector.get_queryset_with_bind_status())
 
     @staticmethod
-    def get_employees_by_department_instance(department: Department, status: str | None = None) -> QuerySet[Employee]:
+    def get_employees_by_department_instance(
+        department: Department,
+        status: str | None = None,
+        *,
+        user: Any,
+        include_descendants: bool = False,
+    ) -> QuerySet[Employee]:
         """
-        根据部门实例获取该部门下的所有员工
+        根据部门实例获取该部门下的所有员工（可选子树聚合 + 行级隔离）
 
         【AGENTS 规范 - P1-11】供 DepartmentViewSet.employees 使用,
         避免视图层直接调用 Employee.objects.filter()
@@ -188,19 +194,39 @@ class EmployeeSelector:
         【BF-260 6-1】status 过滤下沉单源（原视图层内联 filter）；status 为 None
         不过滤（口径不变），合法值校验仍由视图层负责（400 语义保留在边界）。
 
+        【BF-265 ③(a)/B-47】三项扩展：
+        - user kw-only 必填（B15/G-12：无默认值、禁 if user 包裹），行级隔离经
+          get_employee_scoped_queryset_for_user 无条件施加——「可见子树」fail-closed
+        - include_descendants：子树聚合单查询（path__startswith 范式），替代前端
+          N 次逐子部门请求；空 path 仅自身（防 startswith("/") 全域命中）
+        - 确定性排序 sort_order + employee_jobcode（sort_order 非空 IntegerField，
+          分页跨页稳定不重不漏的前提）
+
         Args:
             department: 部门模型实例
             status: 员工状态筛选（可选）；None 不过滤
+            user: 请求用户（kw-only 必填，行级隔离单源）
+            include_descendants: True 时聚合子树员工（本部门 + 全部后代部门）
 
         Returns:
-            员工查询集
+            员工查询集（行级隔离 + 确定性排序）
         """
-        # 【BF-260 6-1 残余】预加载 employee_department——EmployeeSerializer 每行读部门三字段，
-        # 缺预加载时逐人追加查询（N+1，上限 500 下最高 501 次）。同 get_active_employees 先例。
-        queryset = Employee.objects.filter(employee_department=department).select_related("employee_department")
+        # 行级隔离基集（B15：无条件调用作用域单源，禁 if user 守卫）
+        queryset = get_employee_scoped_queryset_for_user(user, Employee.objects.all()).select_related(
+            "employee_department"
+        )
+        if include_descendants and department.path:
+            # 子树聚合：本部门 + 后代部门（path 物化路径单查询，替代前端逐子部门 N 次请求）
+            department_q = Q(employee_department=department) | Q(
+                employee_department__path__startswith=f"{department.path}/"
+            )
+        else:
+            # 空 path 仅自身（防 startswith("/") 全域命中）；非子树模式单部门
+            department_q = Q(employee_department=department)
+        queryset = queryset.filter(department_q)
         if status:
             queryset = queryset.filter(employee_status=status)
-        return queryset
+        return queryset.order_by("sort_order", "employee_jobcode")
 
     @staticmethod
     def get_by_auth_user_id_in(base: QuerySet[Employee], auth_user_id: int) -> Employee | None:

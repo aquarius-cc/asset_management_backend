@@ -191,7 +191,7 @@ def test_x_envelope_marker_single_point(api_schema: dict[str, Any]) -> None:
 def test_operation_lists_counts(api_schema: dict[str, Any]) -> None:
     by_oid = {str(op.get("operationId", "")) for _, op in _iter_operations(api_schema)}
     assert len(NON_ENVELOPE_OPERATIONS) == 16  # BF-259 纳入 v1_assets_assets_qr_code_image_retrieve（15→16）
-    assert len(ENVELOPE_NO_BODY_OPERATIONS) == 17  # D-17 残留/BF-264 移出三条 notifications 操作（20→17）
+    assert len(ENVELOPE_NO_BODY_OPERATIONS) == 16  # BF-265 ①A 移出 department_employees_list（17→16，D′ 显式 schema 单源）
     assert len(by_oid) == 266
     assert NON_ENVELOPE_OPERATIONS & ENVELOPE_NO_BODY_OPERATIONS == set()
     assert PHANTOM_OPERATION_IDS & by_oid == set()

@@ -195,10 +195,11 @@ server {
     }
 
     # --- Prometheus 指标 (OC-4): 仅内网可抓取 ---
-    # Prometheus 直接抓取 web:8000/metrics/（config/prometheus.yml job "django"，容器网络），不走 Nginx；
-    # 本块仅收紧公网探测面——当前 /metrics/ 会落到 SPA catch-all 返回 index.html（不代理到后端，指标不外泄），
-    # ACL 属纵深防御（防止未来代理化后外泄）；公网源 IP 永不为 10.x，实际效果 = 公网 deny all。
-    # 若未来 Prometheus 改走 Nginx（本块 allow 段生效），需将抓取源网段并入 allow。
+    # 实际行为：Prometheus 经容器网络直抓 web:8000/metrics/（config/prometheus.auth.yml job "django"），
+    # 不经本 Nginx；本精确 location 仅收紧公网探测面——allow 10.0.0.0/8 段代理后端，其余 deny all
+    # （纵深防御，防内网横向探测），公网源 IP 永不为 10.x，实际效果 = 公网 deny all。
+    # /metrics/ 不会落到 SPA catch-all（本块为精确匹配 location = /metrics/，优先于前缀匹配）。
+    # 若未来 Prometheus 改走 Nginx，需将抓取源网段并入 allow。
     location = /metrics/ {
         allow 10.0.0.0/8;
         deny all;

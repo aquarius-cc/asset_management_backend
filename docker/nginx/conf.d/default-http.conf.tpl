@@ -134,6 +134,8 @@ server {
     }
 
     # --- Prometheus 指标 (OC-4): 仅内网可抓取 ---
+    # Prometheus 经容器网直抓 web:8000/metrics/，不经本 Nginx；本精确 location 仅
+    # 10.0.0.0/8 代理后端、其余 deny all（纵深防御）——不落 SPA catch-all。
     location = /metrics/ {
         allow 10.0.0.0/8;
         deny all;

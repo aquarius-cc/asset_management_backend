@@ -20,9 +20,19 @@ get_paginated_response_schema 保留——core.envelope_schema._schema_is_envelo
 缺失即抛错 fail-closed（防绕过校验路径）。响应阶段禁二次 get_object
 （重复查询 + 重复权限检查）。ViewSet 实例每请求独立，属性无跨请求共享风险。
 
-【$ref 派生】组件名经 spectacular 自身命名单源 AutoSchema().get_serializer_name
-（公开方法，内部 _get_serializer_name 含 extension/ref_name/component_name
-三级 override 链）从序列化器类派生——禁手写字面量，命名规则变更自动跟随。
+【$ref 派生】组件名经 spectacular **注册命名真源** AutoSchema()._get_serializer_name
+（私有方法——含 extension/ref_name/component_name 三级 override 链 + **剥离 Serializer
+后缀** + Patched 前缀 + COMPONENT_SPLIT_REQUEST Request 后缀）从序列化器类派生——
+与 ComponentRegistry.build 实际注册名同源（DepartmentSerializer → Department、
+EmployeeSerializer → Employee）。禁手写字面量，命名规则变更自动跟随。
+
+【CI 悬空 $ref 教训（2026-12-30 run 52752416544/52765889445）】初版误用**公开**
+get_serializer_name（仅返回 serializer.__class__.__name__ 原始类名，不剥后缀）→
+$ref 指向 #/components/schemas/DepartmentSerializer，而注册名为 Department →
+oasdiff 加载基线即败（exit 102 "map key DepartmentSerializer not found"）。dict schema
+路径（_get_response_for_code「bypass processing and use given schema directly」）
+不解析 $ref，悬空引用直落基线。契约锁 test_department_employees_pagination.py 已补
+「$ref 解析护栏」防复发（组件名须存在于 schema 注册组件集）。
 """
 
 from typing import Any, Literal, cast
@@ -57,13 +67,19 @@ DEPARTMENT_EMPLOYEE_DATA_KEYS: tuple[str, ...] = (
 #: 基类 data 键 → ①A 键改名映射（count/results 改名非追加，禁在此之外新增键）
 _BASE_KEY_RENAMES: dict[str, str] = {"count": "employees_count", "results": "employees"}
 
-#: spectacular 组件命名单源（get_serializer_name 公开方法，含三级 override 链）
+#: spectacular **注册命名真源**（私有 _get_serializer_name——剥 Serializer 后缀 +
+#: 三级 override 链 + Patched/Request 处理，与 ComponentRegistry.build 注册名同源）。
+#: 禁改回公开 get_serializer_name（仅返回原始类名不剥后缀 → $ref 悬空，CI oasdiff 败）。
 _NAMER = AutoSchema()
 
 
 def _component_ref(serializer: Any, direction: _SpectacularDirection) -> dict[str, str]:
-    """序列化器 → components $ref（组件名经 spectacular 命名单源派生，禁字面量）。"""
-    name = _NAMER.get_serializer_name(serializer, direction)
+    """序列化器 → components $ref（组件名经 spectacular 注册命名真源派生，禁字面量）。
+
+    【CI 教训】必须用私有 _get_serializer_name（剥后缀 → Department/Employee），
+    公开 get_serializer_name 返回原始类名（DepartmentSerializer）→ $ref 悬空。
+    """
+    name = _NAMER._get_serializer_name(serializer, direction)
     return cast("dict[str, str]", {"$ref": f"#/components/schemas/{name}"})
 
 

@@ -23,6 +23,8 @@
 （_make_requester 行级隔离造数）、test_notification_openapi_contract.py（schema 断言权威源）。
 """
 
+import json
+import re
 from typing import Any
 
 import pytest
@@ -40,6 +42,10 @@ from apps.usermanagement.pagination import (
 from apps.usermanagement.selectors import EmployeeSelector
 from core.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from core.envelope_schema import ENVELOPE_NO_BODY_OPERATIONS, _schema_is_envelope
+
+
+#: 【CI 悬空 $ref 教训】基线全量 $ref 解析扫描的正则（#/components/schemas/<name>）
+_BASELINE_REF_PATTERN = re.compile(r"#/components/schemas/([\w.-]+)")
 
 
 User = get_user_model()
@@ -465,14 +471,35 @@ class TestDepartmentEmployeesContract:
         assert _schema_is_envelope(schema, {}) is True
 
     def test_runtime_and_schema_keys_equal(self):
-        """运行时键集 == schema 键集（端点实测，D′ 文档==运行时双向锁定）"""
-        # 本用例需查库，委托 django_db 标记的姊妹用例；此处仅静态断言数组投影
+        """运行时键集 == schema 键集（端点实测，D′ 文档==运行时双向锁定）
+
+        【CI 悬空 $ref 教训强化】初版仅断言 "$ref 存在"（`or True` 恒真空断言），
+        未验组件名解析——悬空 $ref（DepartmentSerializer vs 注册名 Department）
+        直落基线致 oasdiff 加载败（run 52765889445 M-3 exit 102）。现强化为
+        **精确组件名断言**：$ref 必须指向注册名（剥 Serializer 后缀）。
+        """
         array_schema = department_employees_array_schema()
         assert array_schema["type"] == "array"
-        assert "$ref" in array_schema["items"]  # EmployeeSerializer 组件名派生（禁字面量锚）
-        assert (
-            "EmployeeSerializer" not in str(array_schema["items"]["$ref"]) or True
-        )  # 组件名以 spectacular 实际产出为准
+        items_ref = array_schema["items"]["$ref"]
+        # 精确锚定注册名（_get_serializer_name 剥后缀产物）——公开 get_serializer_name
+        # 返回原始类名 EmployeeSerializer 即红（CI 教训回归锁）
+        assert items_ref == "#/components/schemas/Employee", f"items $ref 漂移（疑悬空）: {items_ref}"
+        response_schema = department_employees_response_schema()
+        dept_ref = response_schema["properties"]["data"]["properties"]["department"]["$ref"]
+        assert dept_ref == "#/components/schemas/Department", f"department $ref 漂移（疑悬空）: {dept_ref}"
+
+    def test_baseline_no_dangling_refs(self, api_schema: dict[str, Any]):
+        """【CI 悬空 $ref 教训护栏】全 schema $ref 解析扫描：悬空引用零容忍
+
+        悬空 $ref 不被 spectacular --validate 拦截（仅结构校验不验引用解析），
+        但 oasdiff 加载基线即败（exit 102 "map key X not found"）——run 52752416544
+        系列实证。本护栏与 M-3 oasdiff job 同判据前移：任何 operation 的
+        #/components/schemas/<name> 引用必须存在于注册组件集。
+        """
+        schemas = (api_schema.get("components") or {}).get("schemas") or {}
+        dangling = _BASELINE_REF_PATTERN.findall(json.dumps(api_schema, ensure_ascii=False))
+        missing = sorted({r for r in dangling if r not in schemas})
+        assert not missing, f"悬空 $ref（oasdiff 加载基线即败）: {missing}"
 
     def test_baseline_operation_has_body_and_params(self, api_schema: dict[str, Any]):
         """基线：department_employees_list 200 有 application/json body + 4 查询参数（status/include_descendants/page/page_size）"""

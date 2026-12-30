@@ -14595,7 +14595,7 @@
                                             "type": "object",
                                             "properties": {
                                                 "department": {
-                                                    "$ref": "#/components/schemas/DepartmentSerializer"
+                                                    "$ref": "#/components/schemas/Department"
                                                 },
                                                 "employees_count": {
                                                     "type": "integer",
@@ -14604,7 +14604,7 @@
                                                 "employees": {
                                                     "type": "array",
                                                     "items": {
-                                                        "$ref": "#/components/schemas/EmployeeSerializer"
+                                                        "$ref": "#/components/schemas/Employee"
                                                     }
                                                 },
                                                 "page": {

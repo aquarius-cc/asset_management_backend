@@ -362,9 +362,7 @@ class TestOutAssetHttpRowSetEquivalence:
         export_asset_codes = set(export_values)
 
         # 精确行集等值
-        assert export_asset_codes == list_asset_codes, (
-            f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
-        )
+        assert export_asset_codes == list_asset_codes, f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
         # X-Export-Total-Count == len(results)
         assert total_count == str(len(list_results)), (
             f"X-Export-Total-Count {total_count} != len(results) {len(list_results)}"
@@ -415,9 +413,7 @@ class TestAssetHttpRowSetEquivalence:
         export_asset_codes = set(export_values)
 
         # 精确行集等值
-        assert export_asset_codes == list_asset_codes, (
-            f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
-        )
+        assert export_asset_codes == list_asset_codes, f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
         # X-Export-Total-Count == len(results)
         assert total_count == str(len(list_results)), (
             f"X-Export-Total-Count {total_count} != len(results) {len(list_results)}"

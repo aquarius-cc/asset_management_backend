@@ -434,9 +434,7 @@ def test_asset_export_keyword_rowset_matches_list(db, asset, employee, storage, 
     admin = _make_auth_user("bf268-asset-scope", EmployeeRole.SYSTEM_ADMIN)
 
     # keyword 命中资产名
-    with_keyword = _viewset_with_query(
-        AssetViewSet, "/api/v1/assets/export/", admin, f"keyword={asset.asset_name}"
-    )
+    with_keyword = _viewset_with_query(AssetViewSet, "/api/v1/assets/export/", admin, f"keyword={asset.asset_name}")
     kw_codes = _codes(with_keyword.get_export_queryset(), "asset_code")
 
     # 无参基集（全量可见）

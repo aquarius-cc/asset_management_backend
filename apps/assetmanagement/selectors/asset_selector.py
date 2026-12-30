@@ -469,13 +469,39 @@ class AssetSelector:
         )
 
     @staticmethod
+    def apply_combine_filters(
+        queryset: QuerySet[Asset], field_filters: dict[str, str], exact_filters: dict[str, Any]
+    ) -> QuerySet[Asset]:
+        """[BF-274] 在**已含行级隔离**的基集上叠加 combine_search 双链过滤（导出侧公开入口）。
+
+        与 :meth:`combine_search` 的分工（DR-1 单源、行为分界）：
+        - 本方法**只叠加过滤**：不重置基集、不施权、不 select_related、不带空条件
+          ``none()`` 守卫（空入参即原样返回基集——导出无 delta 键时不得退化空集）。
+        - 模糊链委托 `_build_fuzzy_q`、精确链委托 `_apply_exact_filters`，与
+          combine_search / _apply_summary_filters 共用同一套映射（禁另写映射表）。
+        - **exact_filters 传副本**：`_apply_exact_filters` 会就地 pop 源键并改写目标键
+          （:63/:92/:97/:105/:114），直接透传会让调用方字典在转换后漂移；`__in=[]`
+          经末行 `filter(**...)` 天然空集，无需另写守卫。
+        - 只收窄不放大：导出行集恒为入参基集子集（FilteredExportMixin 不变量 1）。
+
+        调用方（AssetViewSet._export_base_queryset）传入的 queryset 必须已含
+        B12 行级隔离——本方法签名不含 user，即契约（同 build_filtered_queryset）。
+        """
+        if not field_filters and not exact_filters:
+            return queryset
+        fuzzy_q = _build_fuzzy_q(field_filters)
+        if fuzzy_q is not None:
+            queryset = queryset.filter(fuzzy_q)
+        return _apply_exact_filters(queryset, dict(exact_filters))
+
+    @staticmethod
     def combine_search(field_filters: dict[str, str], exact_filters: dict[str, Any]) -> QuerySet[Asset]:
         """
         多字段 AND 模糊搜索。
 
         支持前端传入 asset_type_code(类型代码或 recordcode,自动转换)与
         asset_type_category(经 AssetType 关联查询)。模糊委托 `_build_fuzzy_q`,
-        精确委托 `_apply_exact_filters`。
+        精确委托 `_apply_exact_filters`（双链收敛至 :meth:`apply_combine_filters`）。
         """
         queryset: QuerySet[Asset] = Asset.objects.filter(is_deleted=False)
 
@@ -483,13 +509,8 @@ class AssetSelector:
         if not field_filters and not exact_filters:
             return queryset.none()
 
-        # 2. 构造 AND 组合的 Q 对象(模糊字段)
-        fuzzy_q = _build_fuzzy_q(field_filters)
-        if fuzzy_q is not None:
-            queryset = queryset.filter(fuzzy_q)
-
-        # 3. 处理精确过滤条件
-        queryset = _apply_exact_filters(queryset, exact_filters)
+        # 2+3. 双链过滤（BF-274 委托单源；空条件守卫留在本方法，导出侧不触发）
+        queryset = AssetSelector.apply_combine_filters(queryset, field_filters, exact_filters)
 
         # 4. 预加载关联数据
         queryset = queryset.select_related(

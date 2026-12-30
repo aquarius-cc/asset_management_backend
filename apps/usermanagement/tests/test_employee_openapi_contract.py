@@ -240,16 +240,21 @@ def test_filtered_exports_declare_exactly_their_own_filters(employee_schema):
     的参数。期望集从各 ViewSet **自身声明**派生（``_declared_param_names``，
     DR-1 防硬编码漂移）：新增端点/改声明自动落入，漏声明或多声明即红。
 
-    【已知边界】Asset 的 no_contract / contract_code 经 Selector 10 键路径运行时
-    消费但不经 filter_backends 自动发现（案 (b) 拍板口径，BF-262 §四-2 残余
-    观察项）——故 Asset 期望集不含二者，属「运行时超集于文档」的有意方向，
-    与「文档有、运行时无」的 OS-5 失真相反，由 test_export_filter_scope.py 守护。
+    【边界（BF-274 泛化）】Asset 的 10 键分组筛选（no_contract / contract_code 等）
+    与平铺 delta 6 键不经 filter_backends 自动发现，改经 ViewSet 显式
+    ``@extend_schema`` 声明（案 (b) + BF-274 批次 B）。期望集从**两处自身声明**
+    派生：``_declared_param_names``（filter_backends 产物）∪
+    ``flat_export_delta_keys``（显式 schema 属性，无该属性的 ViewSet 落空集）。
+    「运行时超集于文档」的剩余部分（分组 10 键中未显式声明者）仍属案 (b) 有意
+    方向，由 test_export_filter_scope.py / test_export_flat_filters.py 守护。
     """
     urls = _bare_export_urls(employee_schema)
     assert urls, "动态枚举失效：扣除豁免后导出集合为空（豁免名单或路径形态已变）"
     for url in sorted(urls):
         view_cls = _resolve_view_class(url)
-        expected = _declared_param_names(view_cls) | {"limit", "offset"}
+        # 显式 schema 声明面（BF-274）：无该属性的 ViewSet 落空集，不改旧口径
+        explicit_delta = set(getattr(view_cls, "flat_export_delta_keys", ()) or ())
+        expected = _declared_param_names(view_cls) | {"limit", "offset"} | explicit_delta
         assert _param_names(employee_schema, url) == expected, (
             f"{url} 参数集失真：文档 {sorted(_param_names(employee_schema, url))} "
             f"!= 声明派生 {sorted(expected)}（{view_cls.__name__}）"

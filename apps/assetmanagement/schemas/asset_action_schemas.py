@@ -38,6 +38,7 @@ from apps.assetmanagement.selectors.combine_search_params import (
     VALID_ASSET_STATUSES,
 )
 from apps.assetmanagement.serializers import AssetDetailSerializer, AssetListSerializer
+from core.excel_export.schema import EXPORT_ACTION_SCHEMA
 
 
 #: 参数中文描述表（键 = 参数名）。模糊/精确语义与 combine_search_params 白名单对齐。
@@ -107,6 +108,38 @@ def build_combine_search_schema() -> dict[str, Any]:
         "parameters": _combine_search_parameters(),
         "responses": {200: AssetListSerializer(many=True)},
     }
+
+
+def build_flat_export_schema(keys: Sequence[str]) -> dict[str, Any]:
+    """[BF-274] export_excel 的完整 @extend_schema 参数包（BR-6 收纳口）。
+
+    AssetViewSet 的覆写体若把参数拼装内联进视图会推过 500 逻辑行红线（实测
+    471→501），按预案把「EXPORT_ACTION_SCHEMA + delta 键」的组装收进本模块：
+    视图侧只剩一行 ``@extend_schema(**build_flat_export_schema(self.flat_export_delta_keys))``
+    （类属性单源三用之②）。描述仍取 :data:`_PARAM_DESCRIPTIONS`，与
+    :func:`build_flat_export_delta_parameters` 共用 ``_query_param`` 工厂。
+    """
+    return {
+        **EXPORT_ACTION_SCHEMA,
+        "parameters": [*EXPORT_ACTION_SCHEMA["parameters"], *build_flat_export_delta_parameters(keys)],
+    }
+
+
+def build_flat_export_delta_parameters(keys: Sequence[str]) -> list[OpenApiParameter]:
+    """[BF-274] 平铺导出 delta 键的 OpenApiParameter 列表（描述取 _PARAM_DESCRIPTIONS 单源）。
+
+    【为何 keys 入参而非本模块持有集合】delta 集合是「导出解析派生量」，归属
+    ``views/_grouped_filters.FLAT_EXPORT_DELTA_KEYS``（请求解析层，DR-3 分层）；
+    本模块只做「键 -> 声明」的机械转换，描述仍从 :data:`_PARAM_DESCRIPTIONS` 取
+    ——增删键只改集合单源，描述只改共享表，OS-5 文档==运行时由
+    ``test_export_flat_filters.py::test_export_delta_param_descriptions_locked`` 钉死。
+
+    【与 :func:`_combine_search_parameters` 的关系】后者声明 combine_search 全量
+    13 键；本函数是其**子集视图**（导出端点只补分组 10 键之外的缺口），两处共用
+    ``_query_param`` 工厂，描述不可能漂移（DR-1）。
+    """
+    # enum 与 _combine_search_parameters 同口径：仅单值键给 enum，`__in` 是逗号串不枚举
+    return [_query_param(name) for name in keys]
 
 
 def build_search_schema() -> dict[str, Any]:

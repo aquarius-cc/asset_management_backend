@@ -1925,6 +1925,22 @@
                 "parameters": [
                     {
                         "in": "query",
+                        "name": "asset_contract",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "合同编码（模糊匹配）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_contract_code",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "合同编码（精确匹配，contract_code 转 FK recordcode；与 asset_contract 模糊语义不同，两键并存不互斥）"
+                    },
+                    {
+                        "in": "query",
                         "name": "asset_current_status",
                         "schema": {
                             "type": "string",
@@ -1945,6 +1961,30 @@
                     },
                     {
                         "in": "query",
+                        "name": "asset_current_status__in",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "多状态过滤（逗号分隔字符串，如 in_use,recycled_pending,broken,lost；非法值被丢弃，全非法时返回空集）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_storage",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "仓库编码（精确匹配，storage_code 转 FK recordcode）"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_storage_name",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "仓库名称（模糊匹配，ScrapableAssetsSearch「仓库」搜索框）"
+                    },
+                    {
+                        "in": "query",
                         "name": "asset_storage_recordcode",
                         "schema": {
                             "type": "string",
@@ -1952,6 +1992,14 @@
                             "title": "记录编码"
                         },
                         "description": "后端生成的全局唯一编码,用于外键引用"
+                    },
+                    {
+                        "in": "query",
+                        "name": "asset_type",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "资产类型编码（精确匹配，类型代码或 recordcode 自动转换）"
                     },
                     {
                         "in": "query",

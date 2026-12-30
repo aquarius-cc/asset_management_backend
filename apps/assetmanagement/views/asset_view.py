@@ -16,7 +16,10 @@ from rest_framework.filters import OrderingFilter
 from rest_framework.response import Response
 
 from apps.assetmanagement.models import Asset
-from apps.assetmanagement.schemas.asset_action_schemas import ASSET_LIST_KEYWORD_PARAMETER
+from apps.assetmanagement.schemas.asset_action_schemas import (
+    ASSET_LIST_KEYWORD_PARAMETER,
+    build_flat_export_schema,
+)
 from apps.assetmanagement.selectors import AssetSelector
 from apps.assetmanagement.selectors.asset_grouped_selector import AssetGroupedSelector
 from apps.assetmanagement.serializers import (
@@ -32,7 +35,10 @@ from apps.assetmanagement.serializers import (
     RepairAssetDetailSerializer,
 )
 from apps.assetmanagement.services import AssetService, RepairAssetService
-from apps.assetmanagement.views._grouped_filters import parse_grouped_filters
+from apps.assetmanagement.views._grouped_filters import (
+    FLAT_EXPORT_DELTA_KEYS,
+    parse_flat_export_filters,
+)
 from core.batch_mixins import BatchDeleteViewMixin, BatchResponseHelper
 from core.field_visibility import PurchasePriceExportColumnMixin
 from core.mixins import LoggingMixin, PaginateAndRespondMixin, ResponseWrapperMixin
@@ -113,6 +119,10 @@ class AssetViewSet(  # type: ignore[misc]
     ]
     export_filename = "assets_export.xlsx"
     export_sheet_name = "资产列表"
+    # [BF-274] 平铺组合筛选导出 delta 键单源（三用）：① parse_flat_export_filters 解析白名单
+    # ② 下方 export_excel @extend_schema 参数构造 ③ 测试断言读取。计算式在
+    # _grouped_filters.FLAT_EXPORT_DELTA_KEYS（(FIELD∪EXACT∪{STATUS_IN}) − SUMMARY_FILTER_PATHS）。
+    flat_export_delta_keys = FLAT_EXPORT_DELTA_KEYS
 
     def get_permissions(self) -> Any:
         """RBAC: 写操作需 asset_admin+,读操作需认证;change_status 为废弃数据修复端点为 system_admin 专属
@@ -181,8 +191,27 @@ class AssetViewSet(  # type: ignore[misc]
         base = self.get_queryset()
         if getattr(self, "swagger_fake_view", False):
             return base
-        filters = parse_grouped_filters(self.request)
-        return AssetGroupedSelector.build_filtered_queryset(filters=filters, base=base)
+        # [BF-274] 分组 10 键（BF-262 案 (b)）+ 平铺 delta 6 键（combine_search 缺口）AND 叠加。
+        # 两组均只收窄不放大；no_contract 与 asset_contract 同传自然空集（哨兵∩编码模糊）。
+        grouped, delta_field, delta_exact = parse_flat_export_filters(self.request)
+        base = AssetGroupedSelector.build_filtered_queryset(filters=grouped, base=base)
+        return AssetSelector.apply_combine_filters(base, delta_field, delta_exact)
+
+    @extend_schema(**build_flat_export_schema(flat_export_delta_keys))
+    @action(detail=False, methods=["get"], url_path="export")
+    def export_excel(self, request: Any) -> Any:  # type: ignore[override]
+        """导出当前列表数据为 Excel。
+
+        取行口径由 ``self.get_export_queryset()`` 决定，默认与列表接口
+        完全一致；子类可覆写该钩子以对齐自身的列表口径。
+        导出列口径由 ``self.get_export_columns(request)`` 决定，默认返回类级
+        ``export_columns``；子类可覆写以按角色过滤列（BF-237 AssetViewSet）。
+
+        支持 ``?limit=`` / ``?offset=`` 分批导出；缺省为全量，仍受
+        ``EXPORT_MAX_ROWS`` 兜底保护。
+        """
+        # [BF-274] 仅补 @extend_schema 声明（delta 6 键），实现逐字委托 mixin（DR-1）
+        return super().export_excel(request)  # type: ignore[call-arg,misc]
 
     def _scoped(self, queryset: QuerySet[Asset]) -> QuerySet[Asset]:
         """对自定义 Action 构建的 Asset QuerySet 施加 RBAC 部门范围"""

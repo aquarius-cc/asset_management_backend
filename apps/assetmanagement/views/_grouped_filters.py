@@ -19,10 +19,17 @@ from typing import Any
 
 from rest_framework.request import Request
 
+from apps.assetmanagement.selectors.asset_grouped_selector import SUMMARY_FILTER_PATHS
+from apps.assetmanagement.selectors.combine_search_params import (
+    EXACT_FILTER_KEYS,
+    FIELD_FILTER_KEYS,
+    STATUS_IN_KEY,
+    parse_combine_search_params,
+)
 from apps.assetmanagement.serializers.asset_grouped_serializers import AssetGroupQuerySerializer
 
 
-__all__ = ["parse_grouped_filters"]
+__all__ = ["FLAT_EXPORT_DELTA_KEYS", "parse_flat_export_filters", "parse_grouped_filters"]
 
 
 def parse_grouped_filters(request: Request) -> dict[str, Any]:
@@ -39,3 +46,42 @@ def parse_grouped_filters(request: Request) -> dict[str, Any]:
     serializer = AssetGroupQuerySerializer(data=payload)
     serializer.is_valid(raise_exception=True)
     return dict(serializer.validated_data)
+
+
+# --------------------------------------------------------------------------
+# [BF-274] 平铺 delta 键：combine_search 消费但分组 10 键未声明的键
+# --------------------------------------------------------------------------
+# 【为何落本模块而非 combine_search_params】combine_search_params 的自我限定是
+# 「combine_search 白名单 + OpenAPI 声明」单源（其 docstring :8-11），而 delta 键是
+# **导出解析的派生集合**（combine_search 运行时消费全部 13 键，delta 只是导出侧缺口）；
+# 归入「请求解析」职责（本模块 docstring 已定义）避免把导出语义塞进白名单单源。
+# import 图零增重：本模块已 import asset_grouped_serializers（其 :25 即 import
+# asset_grouped_selector），而 combine_search_params 仅被 schema/_asset_search_mixin
+# 消费——反向拉 selector 链会无谓加宽 schema 模块导入图。
+#
+# 【计算式而非字面量】两侧操作数各自单源（combine_search_params 13 键 /
+# asset_grouped_selector.SUMMARY_FILTER_PATHS 10 键），未来增删键自动跟随（OS-5）。
+# 当前差集恰 6 键：asset_contract / asset_storage_name（模糊）+ asset_type /
+# asset_storage / asset_contract_code（精确）+ asset_current_status__in（多状态）。
+FLAT_EXPORT_DELTA_KEYS: tuple[str, ...] = tuple(
+    key for key in (*FIELD_FILTER_KEYS, *EXACT_FILTER_KEYS, STATUS_IN_KEY) if key not in SUMMARY_FILTER_PATHS
+)
+
+
+def parse_flat_export_filters(request: Request) -> tuple[dict[str, Any], dict[str, str], dict[str, Any]]:
+    """query 参数 -> (grouped_filters, delta_field_filters, delta_exact_filters)（BF-274）。
+
+    - ``grouped_filters``：分组 10 键归一化结果（:func:`parse_grouped_filters`，含
+      ``no_contract`` 互斥 400 校验）——语义与 BF-262 完全一致，零回退。
+    - ``delta_field_filters`` / ``delta_exact_filters``：仅 :data:`FLAT_EXPORT_DELTA_KEYS`
+      内的 combine_search 键（模糊 / 精确两链），复用
+      :func:`parse_combine_search_params` 的白名单词典解析（DR-1，禁另写映射表）。
+
+    两组键在导出基集上**AND 叠加**：``no_contract=true`` 与 ``asset_contract`` 同传
+    得自然空集（哨兵组 ∩ 合同编码模糊不可能同时成立），fail-closed 不多返回数据。
+    """
+    grouped = parse_grouped_filters(request)
+    field_filters, exact_filters = parse_combine_search_params(request.query_params)
+    delta_field = {k: v for k, v in field_filters.items() if k in FLAT_EXPORT_DELTA_KEYS}
+    delta_exact = {k: v for k, v in exact_filters.items() if k in FLAT_EXPORT_DELTA_KEYS}
+    return grouped, delta_field, delta_exact

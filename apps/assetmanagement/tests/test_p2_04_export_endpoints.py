@@ -18,9 +18,11 @@ from openpyxl import load_workbook
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.assetmanagement.models import Asset, DamagedAsset, HardDiskSN
+from apps.assetmanagement.models import Asset, DamagedAsset, HardDiskSN, OutAsset
+from apps.assetmanagement.views.asset_view import AssetViewSet
 from apps.assetmanagement.views.damaged_asset_view import DamagedAssetViewSet
 from apps.assetmanagement.views.hard_disk_sn_view import HardDiskSNViewSet
+from apps.assetmanagement.views.out_asset_view import OutAssetViewSet
 from apps.authusermanagement.tests.factories import SuperUserFactory
 from apps.usermanagement.models import Employee, EmployeeRole
 from core.tests import TEST_PASSWORD
@@ -308,3 +310,115 @@ class TestDamagedHttpRowSetEquivalence:
 
         assert export_asset_codes == list_asset_codes
         assert total_count == str(len(list_results))
+
+
+# --------------------------------------------------------------------------
+# BF-268: OutAsset / Asset 平铺 HTTP 行集等值（手读 keyword 键，避开 recyclable）
+# --------------------------------------------------------------------------
+
+
+class TestOutAssetHttpRowSetEquivalence:
+    """BF-268 HTTP 等值用例：GET list（带 keyword）与 GET export（同 query）行集精确等值。
+
+    OutAssetViewSet.get_queryset 手读 ``query_params.get("keyword")``（out_asset_view.py:107），
+    非 DRF SearchFilter；导出基集 = 列表行集（含 RBAC 与 keyword 宽口径过滤）。
+    避开 recyclable action（:185 读 search，口径不同、非导出路径）。
+    """
+
+    def test_outasset_export_keyword_query_rowset_matches_list(self, outasset, asset, user):
+        """keyword=<资产名片段> → 导出行集 == 列表可见行集（映射后精确等值）。
+
+        BF-268: 用 SuperUserFactory（is_superuser 短路，绕过部门隔离）确保 list 与 export 同可见集。
+        """
+        su = SuperUserFactory.create(
+            auth_username="bf268-out-equiv-su", password=TEST_PASSWORD, auth_phone="13800268003"
+        )
+
+        # GET list（带 keyword）
+        list_url = reverse("out-assets-list")
+        list_request = APIRequestFactory().get(f"{list_url}?keyword={asset.asset_name}")
+        force_authenticate(list_request, user=su)
+        list_response = OutAssetViewSet.as_view({"get": "list"})(list_request)
+        assert list_response.status_code == 200
+        list_data = list_response.data["data"]
+        list_results = list_data.get("results", [])
+        assert len(list_results) > 0, "keyword 命中应非空"
+
+        # 从 list results 提取 recordcode（OutAsset pk）
+        recordcodes = [r["recordcode"] for r in list_results]
+        # 映射 asset_code（经 asset_recordcode 外键）
+        out_qs = OutAsset.objects.filter(recordcode__in=recordcodes).select_related("asset_recordcode")
+        list_asset_codes = {oa.asset_recordcode.asset_code for oa in out_qs}
+
+        # GET export（同 query）
+        export_values, total_count = _export_column_by_header(
+            OutAssetViewSet,
+            "out-assets-export-excel",
+            su,
+            "出库记录",
+            "资产编码",
+            query=f"keyword={asset.asset_name}",
+        )
+        export_asset_codes = set(export_values)
+
+        # 精确行集等值
+        assert export_asset_codes == list_asset_codes, (
+            f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
+        )
+        # X-Export-Total-Count == len(results)
+        assert total_count == str(len(list_results)), (
+            f"X-Export-Total-Count {total_count} != len(results) {len(list_results)}"
+        )
+
+
+class TestAssetHttpRowSetEquivalence:
+    """BF-268 HTTP 等值用例：GET list（带 keyword）与 GET export（同 query）行集精确等值。
+
+    AssetViewSet.get_queryset 手读 ``request.GET.get("keyword")``（asset_view.py:151），
+    非 DRF SearchFilter（filter_backends 无 SearchFilter）；导出基集 = 列表行集
+    （含 RBAC 与 keyword 宽口径过滤）∩ 分组 10 键筛选。
+    """
+
+    def test_asset_export_keyword_query_rowset_matches_list(self, asset, employee, storage, asset_type):
+        """keyword=<资产名片段> → 导出行集 == 列表可见行集（asset_code 直接等值）。
+
+        BF-268: 用 SuperUserFactory（is_superuser 短路，绕过部门隔离）确保 list 与 export 同可见集。
+        """
+        su = SuperUserFactory.create(
+            auth_username="bf268-asset-equiv-su", password=TEST_PASSWORD, auth_phone="13800268004"
+        )
+
+        # GET list（带 keyword）
+        list_url = reverse("assets-list")
+        list_request = APIRequestFactory().get(f"{list_url}?keyword={asset.asset_name}")
+        force_authenticate(list_request, user=su)
+        list_response = AssetViewSet.as_view({"get": "list"})(list_request)
+        assert list_response.status_code == 0 or list_response.status_code == 200, (
+            f"list 响应状态码 {list_response.status_code}"
+        )
+        list_data = list_response.data["data"]
+        list_results = list_data.get("results", [])
+        assert len(list_results) > 0, "keyword 命中应非空"
+
+        # Asset 列表直接含 asset_code（无需映射）
+        list_asset_codes = {r["asset_code"] for r in list_results}
+
+        # GET export（同 query）
+        export_values, total_count = _export_column_by_header(
+            AssetViewSet,
+            "assets-export-excel",
+            su,
+            "资产列表",
+            "资产编码",
+            query=f"keyword={asset.asset_name}",
+        )
+        export_asset_codes = set(export_values)
+
+        # 精确行集等值
+        assert export_asset_codes == list_asset_codes, (
+            f"导出行集 {export_asset_codes} != 列表行集 {list_asset_codes}"
+        )
+        # X-Export-Total-Count == len(results)
+        assert total_count == str(len(list_results)), (
+            f"X-Export-Total-Count {total_count} != len(results) {len(list_results)}"
+        )

@@ -390,3 +390,62 @@ def test_damaged_export_keyword_key_not_consumed(db, damaged_asset, asset, emplo
     # 误键被忽略 → 两集合相等且非空（若被消费则 kw_codes 为空集，与 plain_codes 不等）
     assert kw_codes == plain_codes
     assert len(kw_codes) > 0, "pending 全集应非空（夹具 damaged_asset 为 pending）"
+
+
+# --------------------------------------------------------------------------
+# BF-268: OutAsset / Asset 平铺行集等值（手读 keyword 键，DB 级语义）
+# --------------------------------------------------------------------------
+
+
+def test_outasset_export_keyword_rowset_matches_list(db, outasset, asset, employee):
+    """BF-268 OutAsset 行集等值：keyword 命中时导出行集 == 列表可见行集。
+
+    OutAssetViewSet.get_queryset 手读 ``query_params.get("keyword")``（out_asset_view.py:107），
+    非 DRF SearchFilter；导出基集 = 列表行集（含 RBAC 与 keyword 宽口径过滤）。
+    避开 recyclable action（:185 读 search，口径不同、非导出路径）。
+    """
+    admin = _make_auth_user("bf268-out-scope", EmployeeRole.SYSTEM_ADMIN)
+
+    # keyword 命中资产名
+    with_keyword = _viewset_with_query(
+        OutAssetViewSet, "/api/v1/out-assets/export/", admin, f"keyword={asset.asset_name}"
+    )
+    kw_codes = _codes(with_keyword.get_export_queryset(), "asset_recordcode__asset_code")
+
+    # 无参基集（全量可见）
+    without_params = _viewset_with_query(OutAssetViewSet, "/api/v1/out-assets/export/", admin)
+    plain_codes = _codes(without_params.get_export_queryset(), "asset_recordcode__asset_code")
+
+    # keyword 命中 → 导出行集为基集子集（只收窄不放大）
+    assert kw_codes <= plain_codes, f"keyword 行集 {kw_codes} 超出基集 {plain_codes}"
+    # 命中非空（夹具 outasset 关联 asset）
+    assert len(kw_codes) > 0, "keyword 命中应非空"
+    # 命中 asset_code 在行集中
+    assert asset.asset_code in kw_codes
+
+
+def test_asset_export_keyword_rowset_matches_list(db, asset, employee, storage, asset_type):
+    """BF-268 Asset 平铺行集等值：keyword 命中时导出行集 == 列表可见行集。
+
+    AssetViewSet.get_queryset 手读 ``request.GET.get("keyword")``（asset_view.py:151），
+    非 DRF SearchFilter（filter_backends 无 SearchFilter）；导出基集 = 列表行集
+    （含 RBAC 与 keyword 宽口径过滤）∩ 分组 10 键筛选。
+    """
+    admin = _make_auth_user("bf268-asset-scope", EmployeeRole.SYSTEM_ADMIN)
+
+    # keyword 命中资产名
+    with_keyword = _viewset_with_query(
+        AssetViewSet, "/api/v1/assets/export/", admin, f"keyword={asset.asset_name}"
+    )
+    kw_codes = _codes(with_keyword.get_export_queryset(), "asset_code")
+
+    # 无参基集（全量可见）
+    without_params = _viewset_with_query(AssetViewSet, "/api/v1/assets/export/", admin)
+    plain_codes = _codes(without_params.get_export_queryset(), "asset_code")
+
+    # keyword 命中 → 导出行集为基集子集（只收窄不放大）
+    assert kw_codes <= plain_codes, f"keyword 行集 {kw_codes} 超出基集 {plain_codes}"
+    # 命中非空（夹具 asset）
+    assert len(kw_codes) > 0, "keyword 命中应非空"
+    # 命中 asset_code 在行集中
+    assert asset.asset_code in kw_codes

@@ -74,8 +74,9 @@ sudo nano .env
 | `DB_PORT`                             | 默认 `5432`                 |
 | `REDIS_URL`                           | Redis 连接地址,Docker 环境使用 `redis://redis:6379/0` |
 
-> **启动校验**：生产环境（`DJANGO_SETTINGS_MODULE=config.settings.production`）会在启动时校验以下变量,缺失时直接报错退出：
+> **启动校验**：生产环境（`DJANGO_SETTINGS_MODULE=config.settings.production`）会在启动时校验以下变量,缺失或形态违规时直接报错退出：
 > - `SECRET_KEY`、`ALLOWED_HOSTS`、`DB_PASSWORD`、`REDIS_URL`
+> - `REDIS_CACHE_URL`（BF-276/P7-5① 形态 fail-closed：scheme∈{redis,rediss}、host/port 与 `REDIS_URL` 一致、密码 unquote 后相等且非空、DB index 必须为 1、主机名禁环回 localhost/127.0.0.1/::1、`CACHE_REDIS_KEY_PREFIX` 非空——`.env.example` 的 localhost 缺省拷贝即被拒绝，生产须 `redis://:${REDIS_PASSWORD}@redis:6379/1`）
 > - CI/CD 中的 `collectstatic`、`migrate` 等管理命令也需设置这些变量
 >
 > **开发环境（B1）**：`config/settings/development.py` 未配置 `SECRET_KEY` 时自动生成随机密钥（零硬编码），仅限本地调试；建议开发期在 `.env` 中固定覆盖，避免重启后会话失效。

@@ -17,7 +17,10 @@ import django
 
 def setup_django():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
+    # [BF-276/P7-5①] 改 development: production settings 现以 _validate_redis_config
+    # 形态 fail-closed(拒环回/要求密码), 本脚本 localhost 缺省将直接崩。
+    # development 继承 base.py、仍连预发 DB(下方 env 注入)、不触 production 校验收口。
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.development")
     os.environ["DJANGO_SUPERUSER_USERNAME"] = "loadtest_admin"
     os.environ["DJANGO_SUPERUSER_PASSWORD"] = "loadtest_pass_x123456"
     os.environ.setdefault("ALLOWED_HOSTS", "*")

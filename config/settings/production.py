@@ -1,4 +1,5 @@
 import os
+from urllib.parse import unquote, urlsplit
 
 from decouple import config
 from django.core.exceptions import ImproperlyConfigured
@@ -124,9 +125,73 @@ if CHANNEL_LAYERS["default"]["BACKEND"] == "channels.layers.InMemoryChannelLayer
 # 登录锁定/DRF 限流/部门后代缓存共享 Redis(多 worker 计数一致,消除 LocMem 阈值放大)。
 # 与通道层隔离: 缓存用 DB 1、通道层用 DB 0(compose 注入 REDIS_CACHE_URL)。
 # fail-closed: 缺失即拒绝启动——LocMem 静默退化会放大锁定阈值(5 × worker 数)。
+# 【BF-276/P7-5①】缺失校验之外增形态 fail-closed(_validate_redis_config):
+# .env.example 的 localhost 缺省拷贝即过 compose :? 但容器内 localhost 无 Redis,
+# 启动/healthcheck 全绿而登录/限流首次 cache.get 即抛——fail-closed 只挡「缺失」
+# 不挡「错配」的缺口在此收口。部署形态三锚见 check_deploy_invariants.py 规则⑥。
 REDIS_CACHE_URL = os.getenv("REDIS_CACHE_URL", "")
 if not REDIS_CACHE_URL:
     raise ImproperlyConfigured("REDIS_CACHE_URL environment variable is required in production")
+
+
+def _parse_redis_url(value: str, var_name: str):
+    """解析 Redis URL 为 (scheme, hostname, port, password, db) 五元组。
+
+    非法形态抛 ImproperlyConfigured——消息只报字段名, 禁回显 URL/密码(G7 纪律)。
+    urlsplit().password 返回 percent-encoding 原始编码, 调用方比较前须 unquote。
+    """
+    parts = urlsplit(value)
+    if parts.scheme not in ("redis", "rediss"):
+        raise ImproperlyConfigured(f"{var_name}: scheme 必须为 redis 或 rediss(现 '{parts.scheme}')")
+    if not parts.hostname:
+        raise ImproperlyConfigured(f"{var_name}: 缺少主机名(期望 redis://[:password@]host[:port][/db])")
+    try:
+        port = parts.port or 6379
+    except ValueError:
+        raise ImproperlyConfigured(f"{var_name}: 端口非法(须为 1-65533 数字)") from None
+    db_path = parts.path.lstrip("/")
+    try:
+        db = int(db_path) if db_path else 0
+    except ValueError:
+        raise ImproperlyConfigured(f"{var_name}: DB index 非法(须为数字路径, 如 /1)") from None
+    return parts.scheme, parts.hostname, port, parts.password, db
+
+
+def _validate_redis_config(redis_url: str, cache_url: str, key_prefix: str) -> None:
+    """双 URL 形态交叉校验(P7-5① 错配收口); 违例抛 ImproperlyConfigured, 消息禁回显密码。
+
+    校验面: host/port 两 URL 一致 / 缓存密码 unquote 后非空且与通道层一致 /
+    缓存 DB 强制 =1(与通道层 DB 0 隔离, 对齐证据清单 P7-5 #4 判据) /
+    hostname 拒环回(localhost/127.0.0.1/::1——容器内 localhost 无 Redis) /
+    KEY_PREFIX 非空(键空间隔离, base.py CACHE_REDIS_KEY_PREFIX 缺省漂移防线)。
+    """
+    _scheme_r, host_r, port_r, pass_r, _db_r = _parse_redis_url(redis_url, "REDIS_URL")
+    _scheme_c, host_c, port_c, pass_c, db_c = _parse_redis_url(cache_url, "REDIS_CACHE_URL")
+    if (host_r, port_r) != (host_c, port_c):
+        raise ImproperlyConfigured(
+            "REDIS_CACHE_URL 与 REDIS_URL 的 host/port 不一致(缓存与通道层须同实例隔离 DB: 缓存 DB1/通道 DB 0)"
+        )
+    # 环回检查先于凭据类检查: localhost 形态须命中「环回」判据而非先撞密码/DB
+    # (判据归因精确性——.env.example 拷贝靶心的诊断消息应直指环回根因)。
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    if host_c.lower() in loopback or host_r.lower() in loopback:
+        raise ImproperlyConfigured(
+            "REDIS_URL/REDIS_CACHE_URL 主机名禁止环回地址(容器内 localhost 无 Redis, "
+            "启动全绿而运行期连接失败; 生产须 redis 服务名)"
+        )
+    if not key_prefix:
+        raise ImproperlyConfigured("CACHE_REDIS_KEY_PREFIX 为空(键空间隔离失效, 请检查 base.py 配置)")
+    if not pass_c:
+        raise ImproperlyConfigured("REDIS_CACHE_URL 缺少密码(生产 Redis 须 --requirepass, 占位/缺省值拒绝)")
+    if unquote(pass_c) != unquote(pass_r or ""):
+        raise ImproperlyConfigured(
+            "REDIS_CACHE_URL 与 REDIS_URL 密码不一致(unquote 后比较, 防 percent-encoding 差异误拒)"
+        )
+    if db_c != 1:
+        raise ImproperlyConfigured(f"REDIS_CACHE_URL 的 DB index 必须为 1(现 {db_c}; 与通道层 DB 0 隔离)")
+
+
+_validate_redis_config(os.getenv("REDIS_URL", ""), REDIS_CACHE_URL, CACHE_REDIS_KEY_PREFIX)
 
 CACHES = {
     "default": {

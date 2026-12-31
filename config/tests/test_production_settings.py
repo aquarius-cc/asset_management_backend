@@ -19,8 +19,10 @@ REQUIRED_ENV = {
     "DB_NAME": "test_db",
     "DB_USER": "test_user",
     "DB_PASSWORD": "test_password_123",
-    "REDIS_URL": "redis://:test-redis-password@localhost:6379/0",
-    "REDIS_CACHE_URL": "redis://:test-redis-password@localhost:6379/1",
+    # [BF-276/P7-5①] host 改 redis:6379——production.py _validate_redis_config 拒环回
+    # (localhost/127.0.0.1/::1), 夹具 localhost 形态将被拒绝启动(负向锚自洽前提)。
+    "REDIS_URL": "redis://:test-redis-password@redis:6379/0",
+    "REDIS_CACHE_URL": "redis://:test-redis-password@redis:6379/1",
     # [BF-262/P1-6] /metrics/ Bearer 鉴权 fail-closed（production 层收紧；
     # base.py default="" 与 core/metrics.py 空值放行为 P3-10 已登记设计，不动）
     "METRICS_TOKEN": "test-metrics-token-for-smoke-test-32chars!",
@@ -140,11 +142,21 @@ class TestRedisUrlCredentials:
         assert "@" in redis_url, f"REDIS_URL 缺少凭据: {redis_url!r} — 期望格式 redis://:password@host:port/db"
 
     def test_redis_url_uses_redis_host(self):
-        """REDIS_URL 必须指向 redis 服务(非 localhost)"""
+        """REDIS_URL 必须指向 redis 服务 hostname(结构断言, BF-276 收紧)。
+
+        原断言 `"redis:" in url or "localhost" in url` 因 scheme 恒含 redis: 而永真
+        (假绿), 且 localhost 分支恰放行 P7-5① 靶心形态。收紧为 urlsplit 解析后
+        结构断言: hostname=redis / port=6379 / DB=0 / 密码非空。
+        """
+        from urllib.parse import urlsplit
+
         from config.settings import production
 
-        redis_url = production.CHANNEL_LAYERS["default"]["CONFIG"]["hosts"][0]
-        assert "redis:" in redis_url or "localhost" in redis_url
+        parts = urlsplit(production.CHANNEL_LAYERS["default"]["CONFIG"]["hosts"][0])
+        assert parts.hostname == "redis", f"hostname 须为 redis 服务名, 现 {parts.hostname!r}"
+        assert parts.port == 6379, f"port 须为 6379, 现 {parts.port!r}"
+        assert (parts.path or "/") in ("/", "/0"), "通道层 DB 须为 0(与缓存 DB 1 隔离)"
+        assert parts.password, "REDIS_URL 密码非空(生产 Redis --requirepass)"
 
 
 class TestRedisCacheSettings:
@@ -193,6 +205,114 @@ class TestRedisCacheSettings:
             monkeypatch.setenv("REDIS_CACHE_URL", REQUIRED_ENV["REDIS_CACHE_URL"])
             importlib.reload(production)
             assert production.CACHES["default"]["BACKEND"] == "django.core.cache.backends.redis.RedisCache"
+
+
+class TestRedisFormFailClosed:
+    """[BF-276/P7-5①] _validate_redis_config 形态 fail-closed——错配拒绝启动。
+
+    原 production.py 只判 REDIS_CACHE_URL 非空: .env.example 的 localhost 缺省拷贝
+    即过 compose :?, 但容器内 localhost 无 Redis——启动/healthcheck 全绿而登录/限流
+    首次 cache.get 即抛连接错误。本组锚把「错配」也纳入 fail-closed 面:
+    5 类负向(localhost/DB0/DB2/无密码/密码漂移) + percent-encoding 正向。
+    各负向断言消息不含密码子串(G7 纪律: 诊断禁回显凭据)。
+    """
+
+    _PASSWORD = "test-redis-password"
+
+    def _reload_with(self, monkeypatch, *, redis_url=None, cache_url=None):
+        """设 env 后 reload production; 返回 (production 模块, 异常消息或 None)。
+
+        裸 except 捕获的是异常实例本身(无 pytest.raises 的 .value 属性),
+        故直接返回 str(exc) 供调用方断言消息内容。
+        """
+        import importlib
+
+        from django.core.exceptions import ImproperlyConfigured
+
+        from config.settings import production
+
+        if redis_url is not None:
+            monkeypatch.setenv("REDIS_URL", redis_url)
+        if cache_url is not None:
+            monkeypatch.setenv("REDIS_CACHE_URL", cache_url)
+        msg = None
+        try:
+            importlib.reload(production)
+        except ImproperlyConfigured as exc:
+            msg = str(exc)
+        finally:
+            monkeypatch.setenv("REDIS_URL", REQUIRED_ENV["REDIS_URL"])
+            monkeypatch.setenv("REDIS_CACHE_URL", REQUIRED_ENV["REDIS_CACHE_URL"])
+            importlib.reload(production)
+        return production, msg
+
+    def test_localhost_cache_url_raises(self, monkeypatch):
+        """负向锚: 缓存 URL 环回主机名(.env.example 拷贝靶心) → 拒绝启动。
+
+        两 URL 同步改环回(单变量触发): host/port 保持与通道层一致, 方能精确
+        归因「环回」判据——只改 cache_url 会先撞「host/port 不一致」掩盖根因。
+        """
+        _prod, msg = self._reload_with(
+            monkeypatch,
+            redis_url=f"redis://:{self._PASSWORD}@localhost:6379/0",
+            cache_url=f"redis://:{self._PASSWORD}@localhost:6379/1",
+        )
+        assert msg is not None
+        assert "环回" in msg
+        assert self._PASSWORD not in msg, "诊断消息禁回显密码子串"
+
+    def test_loopback_ip_cache_url_raises(self, monkeypatch):
+        """负向锚: 127.0.0.1 环回 IP 同样拒绝(与 localhost 同族, 单变量触发)。"""
+        _prod, msg = self._reload_with(
+            monkeypatch,
+            redis_url=f"redis://:{self._PASSWORD}@127.0.0.1:6379/0",
+            cache_url=f"redis://:{self._PASSWORD}@127.0.0.1:6379/1",
+        )
+        assert msg is not None
+        assert "环回" in msg
+        assert self._PASSWORD not in msg
+
+    def test_cache_db_zero_raises(self, monkeypatch):
+        """负向锚: 缓存 DB=0(与通道层同 DB, 隔离失效) → 拒绝启动。"""
+        _prod, msg = self._reload_with(monkeypatch, cache_url=f"redis://:{self._PASSWORD}@redis:6379/0")
+        assert msg is not None
+        assert "DB index 必须为 1" in msg
+        assert self._PASSWORD not in msg
+
+    def test_cache_db_two_raises(self, monkeypatch):
+        """负向锚: 缓存 DB=2(非 1 即拒, 防 DB 漂移静默放大隔离面)。"""
+        _prod, msg = self._reload_with(monkeypatch, cache_url=f"redis://:{self._PASSWORD}@redis:6379/2")
+        assert msg is not None
+        assert "DB index 必须为 1" in msg
+        assert self._PASSWORD not in msg
+
+    def test_cache_password_missing_raises(self, monkeypatch):
+        """负向锚: 缓存 URL 无密码(生产 Redis --requirepass) → 拒绝启动。"""
+        _prod, msg = self._reload_with(monkeypatch, cache_url="redis://redis:6379/1")
+        assert msg is not None
+        assert "缺少密码" in msg
+        assert self._PASSWORD not in msg
+
+    def test_password_drift_raises(self, monkeypatch):
+        """负向锚: 两 URL 密码漂移(unquote 后不等) → 拒绝启动。"""
+        _prod, msg = self._reload_with(monkeypatch, cache_url="redis://:drifted-password@redis:6379/1")
+        assert msg is not None
+        assert "密码不一致" in msg
+        assert "drifted-password" not in msg, "诊断禁回显漂移密码"
+        assert self._PASSWORD not in msg, "诊断禁回显通道层密码"
+
+    def test_percent_encoded_password_match_passes(self, monkeypatch):
+        """正向锚: percent-encoding 漂移(p%40ss vs p@ss) unquote 后一致 → 放行。
+
+        urlsplit().password 返回原始编码, 若逐字比较含 @/# 的密码会因编码差异
+        误拒——unquote 后比较是放行面(防误拒)与拒真面(防漂移)的双向口径。
+        """
+        _prod, msg = self._reload_with(
+            monkeypatch,
+            redis_url="redis://:p%40ss@redis:6379/0",
+            cache_url="redis://:p@ss@redis:6379/1",
+        )
+        assert msg is None, f"unquote 后密码一致应放行, 实抛: {msg}"
 
 
 class TestMetricsTokenFailClosed:

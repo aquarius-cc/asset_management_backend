@@ -134,7 +134,7 @@ if not REDIS_CACHE_URL:
     raise ImproperlyConfigured("REDIS_CACHE_URL environment variable is required in production")
 
 
-def _parse_redis_url(value: str, var_name: str):
+def _parse_redis_url(value: str, var_name: str) -> tuple[str, str, int, str | None, int]:
     """解析 Redis URL 为 (scheme, hostname, port, password, db) 五元组。
 
     非法形态抛 ImproperlyConfigured——消息只报字段名, 禁回显 URL/密码(G7 纪律)。

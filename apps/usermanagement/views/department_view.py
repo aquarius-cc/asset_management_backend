@@ -15,6 +15,13 @@ from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from apps.usermanagement.department_schemas import (
+    DepartmentBatchSortData,
+    DepartmentChildrenData,
+    DepartmentDescendantsData,
+    DepartmentPathData,
+    DepartmentTreeNodeArraySchema,
+)
 from apps.usermanagement.models import Department, EmployeeStatus
 from apps.usermanagement.pagination import DepartmentEmployeePagination, department_employees_response_schema
 from apps.usermanagement.selectors import DepartmentSelector, EmployeeSelector
@@ -236,7 +243,7 @@ class DepartmentViewSet(
         operation_id="department_tree",
         summary="获取部门树",
         description="返回完整的部门树形结构,包含子部门和员工数量统计",
-        responses={200: OpenApiResponse(description="部门树")},
+        responses={200: OpenApiResponse(response=DepartmentTreeNodeArraySchema, description="部门树")},
         tags=["部门管理"],
     )
     @action(detail=False, methods=["get"])
@@ -249,7 +256,10 @@ class DepartmentViewSet(
         operation_id="department_children",
         summary="获取子部门",
         description="获取指定部门的直接子部门列表",
-        responses={200: OpenApiResponse(description="子部门列表"), 404: OpenApiResponse(description="部门不存在")},
+        responses={
+            200: OpenApiResponse(response=DepartmentChildrenData, description="子部门列表"),
+            404: OpenApiResponse(description="部门不存在"),
+        },
         tags=["部门管理"],
     )
     @action(detail=True, methods=["get"])
@@ -282,7 +292,10 @@ class DepartmentViewSet(
         operation_id="department_path",
         summary="获取部门路径(面包屑导航)",
         description="获取从根部门到指定部门的完整路径,用于面包屑导航",
-        responses={200: OpenApiResponse(description="部门路径"), 404: OpenApiResponse(description="部门不存在")},
+        responses={
+            200: OpenApiResponse(response=DepartmentPathData, description="部门路径"),
+            404: OpenApiResponse(description="部门不存在"),
+        },
         tags=["部门管理"],
     )
     @action(detail=True, methods=["get"])
@@ -316,7 +329,10 @@ class DepartmentViewSet(
         operation_id="department_descendants",
         summary="获取所有后代部门",
         description="递归获取指定部门的所有后代部门(子部门、孙部门等)",
-        responses={200: OpenApiResponse(description="后代部门列表"), 404: OpenApiResponse(description="部门不存在")},
+        responses={
+            200: OpenApiResponse(response=DepartmentDescendantsData, description="后代部门列表"),
+            404: OpenApiResponse(description="部门不存在"),
+        },
         tags=["部门管理"],
     )
     @action(detail=True, methods=["get"])
@@ -377,7 +393,7 @@ class DepartmentViewSet(
         description="修改部门的父级关系,支持拖拽排序场景。会自动验证循环引用和层级约束(最大6层)",
         request=DepartmentMoveSerializer,
         responses={
-            200: OpenApiResponse(description="移动成功"),
+            200: OpenApiResponse(response=DepartmentSerializer, description="移动成功"),
             400: OpenApiResponse(description="参数错误或层级超限"),
             404: OpenApiResponse(description="部门不存在"),
         },
@@ -409,7 +425,10 @@ class DepartmentViewSet(
         summary="批量排序",
         description="批量更新部门的 sort_order 字段,支持前端拖拽排序",
         request=DepartmentBatchSortSerializer,
-        responses={200: OpenApiResponse(description="排序成功"), 400: OpenApiResponse(description="参数验证失败")},
+        responses={
+            200: OpenApiResponse(response=DepartmentBatchSortData, description="排序成功"),
+            400: OpenApiResponse(description="参数验证失败"),
+        },
         tags=["部门管理"],
     )
     @action(detail=False, methods=["put"])

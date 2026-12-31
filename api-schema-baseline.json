@@ -9781,6 +9781,46 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/RepairBatchDelete"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "批量删除完成,成功 3 条,失败 0 条",
+                                            "data": {
+                                                "total": 3,
+                                                "success_count": 3,
+                                                "fail_count": 0,
+                                                "success_ids": [
+                                                    "RP001",
+                                                    "RP002",
+                                                    "RP003"
+                                                ],
+                                                "fail_items": []
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "批量删除完成"
                     },
                     "400": {
@@ -11708,6 +11748,46 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/AuthToken"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "登录成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "登录成功",
+                                            "data": {
+                                                "user": {
+                                                    "auth_id": 1,
+                                                    "auth_username": "admin",
+                                                    "email": "admin@example.com",
+                                                    "auth_is_active": true,
+                                                    "auth_is_staff": true
+                                                },
+                                                "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc...",
+                                                "access": "eyJ0eXAiOiJKV1QiLCJhbGc..."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "登录成功"
                     },
                     "401": {
@@ -11754,6 +11834,37 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "additionalProperties": {}
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "退出成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "退出成功,Token 已作废",
+                                            "data": {}
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "退出成功"
                     },
                     "400": {
@@ -11780,6 +11891,104 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "permissions": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string"
+                                                    },
+                                                    "description": "当前用户的有效权限码列表"
+                                                },
+                                                "data_scope": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "scope_type": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "all"
+                                                                    ]
+                                                                }
+                                                            },
+                                                            "required": [
+                                                                "scope_type"
+                                                            ]
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "scope_type": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                        "departments"
+                                                                    ]
+                                                                },
+                                                                "department_codes": {
+                                                                    "type": "array",
+                                                                    "items": {
+                                                                        "type": "string"
+                                                                    }
+                                                                },
+                                                                "include_children": {
+                                                                    "type": "boolean"
+                                                                }
+                                                            },
+                                                            "required": [
+                                                                "scope_type",
+                                                                "department_codes",
+                                                                "include_children"
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "permissions",
+                                                "data_scope"
+                                            ]
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "权限查询成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "获取成功",
+                                            "data": {
+                                                "permissions": [
+                                                    "asset:read",
+                                                    "asset:create"
+                                                ],
+                                                "data_scope": {
+                                                    "scope_type": "departments",
+                                                    "department_codes": [
+                                                        "DEPT001"
+                                                    ],
+                                                    "include_children": false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "权限列表与数据范围"
                     }
                 }
@@ -11920,6 +12129,44 @@
                 ],
                 "responses": {
                     "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/AuthToken"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "注册成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "注册成功",
+                                            "data": {
+                                                "user": {
+                                                    "auth_id": 1,
+                                                    "auth_username": "testuser",
+                                                    "email": "test@example.com"
+                                                },
+                                                "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc...",
+                                                "access": "eyJ0eXAiOiJKV1QiLCJhbGc..."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "注册成功"
                     },
                     "400": {
@@ -11966,7 +12213,40 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "No response body"
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/TokenRefreshResponse"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "刷新成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "Token 刷新成功",
+                                            "data": {
+                                                "access": "eyJ0eXAiOiJKV1QiLCJhbGc...",
+                                                "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc..."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "description": "Token 刷新成功"
                     }
                 }
             }
@@ -14476,6 +14756,27 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/DepartmentChildren"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "子部门列表"
                     },
                     "404": {
@@ -14511,6 +14812,27 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/DepartmentDescendants"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "后代部门列表"
                     },
                     "404": {
@@ -14700,6 +15022,27 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/Department"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "移动成功"
                     },
                     "400": {
@@ -14790,6 +15133,27 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/DepartmentPath"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "部门路径"
                     },
                     "404": {
@@ -14953,6 +15317,27 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/DepartmentBatchSort"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "排序成功"
                     },
                     "400": {
@@ -14976,6 +15361,30 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/DepartmentTreeNode"
+                                            }
+                                        }
+                                    },
+                                    "x-envelope": true
+                                }
+                            }
+                        },
                         "description": "部门树"
                     }
                 }
@@ -16840,6 +17249,42 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/RolePermissions"
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "GET成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "",
+                                            "data": {
+                                                "role_code": "admin",
+                                                "permissions": [
+                                                    "asset:read",
+                                                    "asset:create"
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "成功"
                     },
                     "400": {
@@ -16893,6 +17338,37 @@
                 ],
                 "responses": {
                     "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "code": {
+                                            "type": "integer",
+                                            "example": 0
+                                        },
+                                        "message": {
+                                            "type": "string",
+                                            "example": "查询成功"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "additionalProperties": {}
+                                        }
+                                    },
+                                    "x-envelope": true
+                                },
+                                "examples": {
+                                    "POST成功": {
+                                        "value": {
+                                            "code": 0,
+                                            "message": "权限设置成功",
+                                            "data": {}
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         "description": "成功"
                     },
                     "400": {
@@ -18279,6 +18755,27 @@
                 },
                 "required": [
                     "version"
+                ]
+            },
+            "AuthToken": {
+                "type": "object",
+                "properties": {
+                    "user": {
+                        "$ref": "#/components/schemas/AuthUser"
+                    },
+                    "access": {
+                        "type": "string",
+                        "description": "JWT access token"
+                    },
+                    "refresh": {
+                        "type": "string",
+                        "description": "JWT refresh token"
+                    }
+                },
+                "required": [
+                    "access",
+                    "refresh",
+                    "user"
                 ]
             },
             "AuthUser": {
@@ -21085,6 +21582,18 @@
                     "parent_name"
                 ]
             },
+            "DepartmentBatchSort": {
+                "type": "object",
+                "properties": {
+                    "updated_count": {
+                        "type": "integer",
+                        "description": "成功更新的部门数量"
+                    }
+                },
+                "required": [
+                    "updated_count"
+                ]
+            },
             "DepartmentBatchSortRequest": {
                 "type": "object",
                 "description": "部门批量排序请求序列化器\n\n包含多个部门的排序信息。",
@@ -21099,6 +21608,28 @@
                 },
                 "required": [
                     "items"
+                ]
+            },
+            "DepartmentChildren": {
+                "type": "object",
+                "properties": {
+                    "parent": {
+                        "$ref": "#/components/schemas/Department"
+                    },
+                    "children_count": {
+                        "type": "integer",
+                        "description": "直接子部门数量"
+                    },
+                    "children": {
+                        "type": "array",
+                        "items": {},
+                        "description": "直接子部门列表(10 键节点, 键集见 DEPARTMENT_CHILD_NODE_KEYS)"
+                    }
+                },
+                "required": [
+                    "children",
+                    "children_count",
+                    "parent"
                 ]
             },
             "DepartmentCreate": {
@@ -21248,6 +21779,28 @@
                     "department_name"
                 ]
             },
+            "DepartmentDescendants": {
+                "type": "object",
+                "properties": {
+                    "current": {
+                        "$ref": "#/components/schemas/Department"
+                    },
+                    "descendants_count": {
+                        "type": "integer",
+                        "description": "所有后代部门数量"
+                    },
+                    "descendants": {
+                        "type": "array",
+                        "items": {},
+                        "description": "所有后代部门列表(10 键节点, 键集见 DEPARTMENT_CHILD_NODE_KEYS)"
+                    }
+                },
+                "required": [
+                    "current",
+                    "descendants",
+                    "descendants_count"
+                ]
+            },
             "DepartmentMoveRequest": {
                 "type": "object",
                 "description": "部门移动序列化器\n\n用于验证部门移动请求,修改部门的父级关系。\n\n【M-30 A′ 验证职责收敛】存在性/循环引用/层级约束统一由\nDepartmentService.move_department 锁内兜底(全局 handler 呈现),\n本序列化器仅做字段格式校验与 \"null/none/空\" 字符串归一。",
@@ -21262,6 +21815,28 @@
                 },
                 "required": [
                     "target_parent_department_code"
+                ]
+            },
+            "DepartmentPath": {
+                "type": "object",
+                "properties": {
+                    "current": {
+                        "$ref": "#/components/schemas/Department"
+                    },
+                    "path": {
+                        "type": "array",
+                        "items": {},
+                        "description": "面包屑路径列表(7 键节点, 键集见 DEPARTMENT_PATH_NODE_KEYS)"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "路径深度(节点数)"
+                    }
+                },
+                "required": [
+                    "current",
+                    "depth",
+                    "path"
                 ]
             },
             "DepartmentRequest": {
@@ -21349,6 +21924,61 @@
                     "department_code",
                     "sort_order"
                 ]
+            },
+            "DepartmentTreeNode": {
+                "type": "object",
+                "description": "部门树递归节点（11 键，对齐 selectors.py:_build_tree_node）",
+                "properties": {
+                    "recordcode": {
+                        "type": "string",
+                        "description": "全局唯一编码"
+                    },
+                    "department_code": {
+                        "type": "string",
+                        "description": "部门唯一标识编码"
+                    },
+                    "department_name": {
+                        "type": "string",
+                        "description": "部门显示名称"
+                    },
+                    "department_information": {
+                        "type": "string",
+                        "description": "部门信息负责人"
+                    },
+                    "parent": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "上级部门编码(FK recordcode), null 表示根部门"
+                    },
+                    "parent_department_code": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "上级部门业务编码"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "物化路径"
+                    },
+                    "level": {
+                        "type": "integer",
+                        "description": "部门层级: 0=根部门"
+                    },
+                    "sort_order": {
+                        "type": "integer",
+                        "description": "排序顺序"
+                    },
+                    "employee_count": {
+                        "type": "integer",
+                        "description": "部门员工数量(仅未删除)"
+                    },
+                    "children": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DepartmentTreeNode"
+                        },
+                        "description": "子部门树节点列表(递归)"
+                    }
+                }
             },
             "DepartmentUpdate": {
                 "type": "object",
@@ -27297,6 +27927,42 @@
                     "repair_date"
                 ]
             },
+            "RepairBatchDelete": {
+                "type": "object",
+                "properties": {
+                    "total": {
+                        "type": "integer",
+                        "description": "请求删除总数"
+                    },
+                    "success_count": {
+                        "type": "integer",
+                        "description": "成功删除数"
+                    },
+                    "fail_count": {
+                        "type": "integer",
+                        "description": "失败数"
+                    },
+                    "success_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "成功删除的记录编码列表"
+                    },
+                    "fail_items": {
+                        "type": "array",
+                        "items": {},
+                        "description": "失败明细列表(每项含 id/error_code/error_message)"
+                    }
+                },
+                "required": [
+                    "fail_count",
+                    "fail_items",
+                    "success_count",
+                    "success_ids",
+                    "total"
+                ]
+            },
             "Role": {
                 "type": "object",
                 "description": "角色基础序列化器(只读输出)\n\n用于角色列表与详情展示,字段对齐前端 types/roles.ts Role。",
@@ -27486,6 +28152,26 @@
                     "role_name"
                 ]
             },
+            "RolePermissions": {
+                "type": "object",
+                "properties": {
+                    "role_code": {
+                        "type": "string",
+                        "description": "角色编码"
+                    },
+                    "permissions": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "角色权限码列表"
+                    }
+                },
+                "required": [
+                    "permissions",
+                    "role_code"
+                ]
+            },
             "Storage": {
                 "type": "object",
                 "properties": {
@@ -27638,6 +28324,23 @@
                         "description": "refresh token（bearer 通道必填；cookie 通道改从 Cookie 读取，故非必填）"
                     }
                 }
+            },
+            "TokenRefreshResponse": {
+                "type": "object",
+                "properties": {
+                    "access": {
+                        "type": "string",
+                        "description": "JWT access token"
+                    },
+                    "refresh": {
+                        "type": "string",
+                        "description": "JWT refresh token"
+                    }
+                },
+                "required": [
+                    "access",
+                    "refresh"
+                ]
             },
             "TokenVerifyRequest": {
                 "type": "object",

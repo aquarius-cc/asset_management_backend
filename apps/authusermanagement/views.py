@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.db.models import QuerySet
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
     OpenApiResponse,
@@ -28,6 +29,7 @@ from apps.authusermanagement.authentication import (
 )
 from apps.authusermanagement.cookie_utils import delete_auth_cookies, get_refresh_token, set_auth_cookies
 from apps.authusermanagement.models import AuthUser
+from apps.authusermanagement.schemas import AuthTokenData, TokenRefreshData
 from apps.authusermanagement.selectors import AuthUserSelector
 from apps.authusermanagement.serializers import (
     AuthUserSerializer,
@@ -201,6 +203,7 @@ class RegisterAPIView(APIView):
         request=RegisterSerializer,
         responses={
             201: OpenApiResponse(
+                response=AuthTokenData,
                 description="注册成功",
                 examples=[
                     OpenApiExample(
@@ -267,6 +270,7 @@ class LoginAPIView(APIView):
         request=LoginSerializer,
         responses={
             200: OpenApiResponse(
+                response=AuthTokenData,
                 description="登录成功",
                 examples=[
                     OpenApiExample(
@@ -395,6 +399,7 @@ class LogoutAPIView(APIView):
         request=LogoutSerializer,
         responses={
             200: OpenApiResponse(
+                response=OpenApiTypes.OBJECT,
                 description="退出成功",
                 examples=[
                     OpenApiExample("退出成功", value={"code": 0, "message": "退出成功,Token 已作废", "data": {}})
@@ -458,6 +463,25 @@ class RBACTokenRefreshView(APIView):
         summary="刷新 Token（双通道）",
         description="bearer 通道从 body 取 refresh；cookie 通道从 refresh Cookie 读取。",
         request=TokenRefreshRequestSchema,
+        responses={
+            200: OpenApiResponse(
+                response=TokenRefreshData,
+                description="Token 刷新成功",
+                examples=[
+                    OpenApiExample(
+                        "刷新成功",
+                        value={
+                            "code": 0,
+                            "message": "Token 刷新成功",
+                            "data": {
+                                "access": "eyJ0eXAiOiJKV1QiLCJhbGc...",
+                                "refresh": "eyJ0eXAiOiJKV1QiLCJhbGc...",
+                            },
+                        },
+                    ),
+                ],
+            ),
+        },
     )
     def post(self, request: Any) -> Response:
         enforce_csrf_if_cookie_channel(request)

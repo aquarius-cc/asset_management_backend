@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 from core.envelope_schema import (
@@ -19,6 +21,11 @@ from core.envelope_schema import (
     OPERATION_METHODS,
     _schema_is_envelope,
 )
+
+
+#: BF-275 上提（复用 test_department_employees_pagination.py:48 同源正则）
+#: 全 schema $ref 解析扫描——悬空引用零容忍（oasdiff 加载基线即败 exit 102 前移）
+_BASELINE_REF_PATTERN = re.compile(r"#/components/schemas/([\w.-]+)")
 
 
 PHANTOM_OPERATION_IDS = frozenset(
@@ -192,8 +199,50 @@ def test_operation_lists_counts(api_schema: dict[str, Any]) -> None:
     by_oid = {str(op.get("operationId", "")) for _, op in _iter_operations(api_schema)}
     assert len(NON_ENVELOPE_OPERATIONS) == 16  # BF-259 纳入 v1_assets_assets_qr_code_image_retrieve（15→16）
     assert (
-        len(ENVELOPE_NO_BODY_OPERATIONS) == 16
-    )  # BF-265 ①A 移出 department_employees_list（17→16，D′ 显式 schema 单源）
+        len(ENVELOPE_NO_BODY_OPERATIONS) == 2
+    )  # BF-275 首批 14 条移出（16→2，余 public-scan + token-verify 二批收编）
     assert len(by_oid) == 266
     assert NON_ENVELOPE_OPERATIONS & ENVELOPE_NO_BODY_OPERATIONS == set()
     assert PHANTOM_OPERATION_IDS & by_oid == set()
+
+
+def test_no_body_2xx_operations_match_registered_list(api_schema: dict[str, Any]) -> None:
+    """【BF-275 双向等值锁】schema 实测 2xx 无 content 的 operation 集合 == ENVELOPE_NO_BODY_OPERATIONS。
+
+    与 test_no_body_operations_preserved（名单→schema 单向）互为反向（schema→名单）：
+    未来新端点声明 2xx 无 body 而未入名单（漏登）或名单端点已补 body（多登）均判红。
+    差集双向输出便于定位。集合相等（非仅长度相等）——BF-275 纪律。
+    """
+    actual: set[str] = set()
+    for _, op in _iter_operations(api_schema):
+        oid = str(op.get("operationId", ""))
+        responses = op.get("responses", {})
+        two_xx_have_content = False
+        two_xx_exists = False
+        for code_str, response in responses.items():
+            if not code_str.isdigit() or not 200 <= int(code_str) <= 299:
+                continue
+            two_xx_exists = True
+            if response.get("content"):
+                two_xx_have_content = True
+                break
+        if two_xx_exists and not two_xx_have_content:
+            actual.add(oid)
+    missing = actual - ENVELOPE_NO_BODY_OPERATIONS
+    stale = ENVELOPE_NO_BODY_OPERATIONS - actual
+    assert not missing, f"2xx 无 body 端点漏登 ENVELOPE_NO_BODY_OPERATIONS：{sorted(missing)}"
+    assert not stale, f"ENVELOPE_NO_BODY_OPERATIONS 多登（schema 已补 body 或端点已移除）：{sorted(stale)}"
+
+
+def test_baseline_no_dangling_refs(api_schema: dict[str, Any]) -> None:
+    """【BF-275 上提，复用 BF-265 同源正则】全 schema $ref 解析扫描：悬空引用零容忍。
+
+    悬空 $ref 不被 spectacular --validate 拦截（仅结构校验不验引用解析），
+    但 oasdiff 加载基线即败（exit 102 "map key X not found"）——BF-265 run 52765889445
+    系列实证。本护栏与 M-3 oasdiff job 同判据前移：任何 operation 的
+    #/components/schemas/<name> 引用必须存在于注册组件集。
+    """
+    schemas = (api_schema.get("components") or {}).get("schemas") or {}
+    dangling = _BASELINE_REF_PATTERN.findall(json.dumps(api_schema, ensure_ascii=False))
+    missing = sorted({r for r in dangling if r not in schemas})
+    assert not missing, f"悬空 $ref（oasdiff 加载基线即败）: {missing}"

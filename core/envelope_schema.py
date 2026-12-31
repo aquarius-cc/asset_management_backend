@@ -50,35 +50,24 @@ NON_ENVELOPE_OPERATIONS = frozenset(
     }
 )
 
-# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx，现余 16 条）：运行时未定态
-# （auth 五案待 P1 显式收编；department/role 等待 P2 运行时批次逐个直证后显式 schema 化；
-# v1_notifications_retrieve 已随 D-17/BF-253 收口移出——列表端点显式 schema 化 +
-# 双向护栏 apps/notification/tests/test_notification_openapi_contract.py 锁定；
-# v1_notifications_read_all_create / v1_notifications_unread_count_retrieve /
-# v1_notifications_read_create 三条随 D-17 残留边界 / BF-264 移出——各端点
-# @extend_schema 声明 data 载荷 + 同一护栏文件双向锁定，20→17；
-# department_employees_list 随 BF-265 ①A 分页改造移出——D′ 显式 schema 单源
-# （apps/usermanagement/pagination.py department_employees_response_schema）+
-# 契约锁 apps/usermanagement/tests/test_department_employees_pagination.py，17→16）。
+# NO_BODY 端点（OP-09 阶段 0 实测 21 条非 DELETE 无 body 2xx，BF-275 首批 14 条移出后现余 2 条）：
+# 历史收编轨迹（21→17→16→2）：
+# - v1_notifications_retrieve 随 D-17/BF-253 移出（列表端点显式 schema 化 + 双向护栏锁定）；
+# - v1_notifications_read_all_create / unread_count_retrieve / read_create 三条随 BF-264 移出；
+# - department_employees_list 随 BF-265 ①A 分页改造移出；
+# - BF-275 首批 14 条移出（auth 5: login/register/logout/refresh/my_permissions +
+#   department 6: tree/children/descendants/path/move/batch_sort +
+#   role 2: role_permissions/role_permissions_2 + repair 1: batch_delete）——
+#   各端点 @extend_schema 声明 data 载荷，护栏见各分域契约文件。
+# 现余 2 条（BF-275 二批收编）：
+# - v1_assets_public_scan_retrieve: 6 字段白名单上提单源（P2）；
+# - v1_auth_token_verify_create: SimpleJWT TokenVerifyView 运行时裸 {}，B1 方案
+#   NON_ENVELOPE_JSON_EMPTY_OPERATIONS 跳过名单（P2，零 §1.3）。
 # 本批次原则为零新增失真：一律跳过，不臆造 body，不包信封。
 ENVELOPE_NO_BODY_OPERATIONS = frozenset(
     {
         "v1_assets_public_scan_retrieve",
-        "repair_asset_batch_delete",
-        "auth_login",
-        "auth_logout",
-        "my_permissions",
-        "auth_register",
-        "v1_auth_token_refresh_create",
         "v1_auth_token_verify_create",
-        "department_batch_sort",
-        "department_tree",
-        "department_children",
-        "department_descendants",
-        "department_move",
-        "department_path",
-        "role_permissions",
-        "role_permissions_2",
     }
 )
 

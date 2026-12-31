@@ -20,6 +20,7 @@ from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.response import Response
 
 from apps.assetmanagement.models import RepairAsset
+from apps.assetmanagement.schemas.repair_schemas import RepairBatchDeleteData
 from apps.assetmanagement.selectors import RepairAssetSelector
 from apps.assetmanagement.selectors.asset_selector import AssetSelector
 from apps.assetmanagement.serializers import (
@@ -82,6 +83,7 @@ from ._mixins import AdminWritePermissionMixin, RecordcodeLookupMixin
         request=RepairAssetBatchDeleteSerializer,
         responses={
             200: OpenApiResponse(
+                response=RepairBatchDeleteData,
                 description="批量删除完成",
                 examples=[
                     OpenApiExample(

@@ -437,6 +437,38 @@ SPECTACULAR_SETTINGS = {
         "OutassetStatusEnum": "apps.assetmanagement.models.OutAsset.OUTASSET_STATUS_CHOICES",
         "UserStatusEnum": "apps.usermanagement.models.Employee.EMPLOYEE_STATUS_CHOICES",
     },
+    # 【BF-275】department_tree 递归节点组件显式注册（视图侧用精确 array schema dict
+    # 避 list 序列化器触发 _is_list_view() 分页包裹；组件需显式注册供 $ref 解析）。
+    # 键集与 department_schemas.DEPARTMENT_TREE_NODE_SCHEMA 一致（11 键，含递归 children $ref）。
+    "APPEND_COMPONENTS": {
+        "schemas": {
+            "DepartmentTreeNode": {
+                "type": "object",
+                "description": "部门树递归节点（11 键，对齐 selectors.py:_build_tree_node）",
+                "properties": {
+                    "recordcode": {"type": "string", "description": "全局唯一编码"},
+                    "department_code": {"type": "string", "description": "部门唯一标识编码"},
+                    "department_name": {"type": "string", "description": "部门显示名称"},
+                    "department_information": {"type": "string", "description": "部门信息负责人"},
+                    "parent": {
+                        "type": "string",
+                        "nullable": True,
+                        "description": "上级部门编码(FK recordcode), null 表示根部门",
+                    },
+                    "parent_department_code": {"type": "string", "nullable": True, "description": "上级部门业务编码"},
+                    "path": {"type": "string", "description": "物化路径"},
+                    "level": {"type": "integer", "description": "部门层级: 0=根部门"},
+                    "sort_order": {"type": "integer", "description": "排序顺序"},
+                    "employee_count": {"type": "integer", "description": "部门员工数量(仅未删除)"},
+                    "children": {
+                        "type": "array",
+                        "items": {"$ref": "#/components/schemas/DepartmentTreeNode"},
+                        "description": "子部门树节点列表(递归)",
+                    },
+                },
+            },
+        },
+    },
     # 【修复】开发环境显示 schema 警告
     "WARNINGS": True if DEBUG else False,
 }

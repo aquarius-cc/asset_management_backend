@@ -527,9 +527,9 @@ class TestDepartmentEmployeesContract:
         )
 
     def test_not_in_envelope_no_body_list(self):
-        """名单防回潮：department_employees_list 与 ENVELOPE_NO_BODY_OPERATIONS 交集为空（16 条维持）"""
+        """名单防回潮：department_employees_list 与 ENVELOPE_NO_BODY_OPERATIONS 交集为空（BF-275 首批 14 条移出后 2 条维持）"""
         assert "department_employees_list" not in ENVELOPE_NO_BODY_OPERATIONS
-        assert len(ENVELOPE_NO_BODY_OPERATIONS) == 16
+        assert len(ENVELOPE_NO_BODY_OPERATIONS) == 2  # BF-275 首批 16→2（余 public-scan + token-verify 二批收编）
 
     def test_paginator_requires_department_context_fail_closed(self):
         """分页类 fail-closed：view 缺失/department_context 未赋值 → RuntimeError（禁静默兜底）"""

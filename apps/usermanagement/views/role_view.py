@@ -17,8 +17,9 @@
 from typing import Any
 
 from django.http import Http404
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, extend_schema_view
-from rest_framework import status, viewsets
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, extend_schema_view, inline_serializer
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -113,6 +114,26 @@ class RoleViewSet(ResponseWrapperMixin, viewsets.ModelViewSet):  # type: ignore[
             # 让 DRF APIException 正常传播(对齐 core/mixins.py:210-212)
             raise
 
+    # BF-275 role 域栈叠装饰器：基块只留公共属性（operation_id/summary/description/tags/request），
+    # 两条 methods= 装饰器各自完整挂 responses（drf_spectacular get_response_serializers
+    # 在 responses 命中 is_in_scope 时整体返回，不回落基类——utils.py:479-482 实证）。
+    # 共享 400/404 常量单源（DR-1，禁两处字面量复制）。
+    _ROLE_PERM_400_404 = {
+        400: OpenApiResponse(description="参数错误"),
+        404: OpenApiResponse(description="角色不存在"),
+    }
+
+    _ROLE_PERM_GET_DATA = inline_serializer(
+        name="RolePermissions",
+        fields={
+            "role_code": serializers.CharField(help_text="角色编码"),
+            "permissions": serializers.ListField(
+                child=serializers.CharField(),
+                help_text="角色权限码列表",
+            ),
+        },
+    )
+
     @extend_schema(
         operation_id="role_permissions",
         summary="获取或设置角色权限",
@@ -133,8 +154,12 @@ class RoleViewSet(ResponseWrapperMixin, viewsets.ModelViewSet):  # type: ignore[
                 },
             }
         },
+    )
+    @extend_schema(
+        methods=["get"],
         responses={
             200: OpenApiResponse(
+                response=_ROLE_PERM_GET_DATA,
                 description="成功",
                 examples=[
                     OpenApiExample(
@@ -145,14 +170,25 @@ class RoleViewSet(ResponseWrapperMixin, viewsets.ModelViewSet):  # type: ignore[
                             "data": {"role_code": "admin", "permissions": ["asset:read", "asset:create"]},
                         },
                     ),
+                ],
+            ),
+            **_ROLE_PERM_400_404,
+        },
+    )
+    @extend_schema(
+        methods=["post"],
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.OBJECT,
+                description="成功",
+                examples=[
                     OpenApiExample(
                         "POST成功",
-                        value={"code": 0, "message": "权限设置成功", "data": None},
+                        value={"code": 0, "message": "权限设置成功", "data": {}},
                     ),
                 ],
             ),
-            400: OpenApiResponse(description="参数错误"),
-            404: OpenApiResponse(description="角色不存在"),
+            **_ROLE_PERM_400_404,
         },
     )
     @action(detail=True, methods=["get", "post"], url_path="permissions")

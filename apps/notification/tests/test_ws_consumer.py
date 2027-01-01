@@ -17,7 +17,6 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
-from django.urls import re_path
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.authusermanagement.models import AuthUser
@@ -657,6 +656,7 @@ class TestNotificationWSRejectLogs:
 
     def test_no_token_logs_rejected_missing(self, caplog):
         with caplog.at_level(logging.WARNING, logger="apps.notification.consumer"):
+
             async def scenario():
                 comm = _make_comm("ws_log_none", None)
                 await _connect(comm)
@@ -672,6 +672,7 @@ class TestNotificationWSRejectLogs:
         token = _issue_access(user)
 
         with caplog.at_level(logging.WARNING, logger="apps.notification.consumer"):
+
             async def scenario():
                 comm = _make_comm("ws_other_mm", token)  # jobcode 不匹配
                 await _connect(comm)
@@ -740,6 +741,7 @@ class TestNotificationWSPushLogs:
         token = _issue_access(user)
 
         with caplog.at_level(logging.INFO, logger="apps.notification.consumer"):
+
             async def scenario():
                 comm = _make_comm("ws_deliver_log", token)
                 response = await _connect(comm)
@@ -825,6 +827,6 @@ class TestNotificationWSGroupRegressionBarrier:
         async_to_sync(scenario)()
 
         # 断言 helper 输出与裸拼接不相等（h_ 前缀必走哈希）
-        bare_concat = f"notifications_h_ws_consumer"
+        bare_concat = "notifications_h_ws_consumer"
         assert expected_group != bare_concat
         assert expected_group.startswith("notifications_h_")

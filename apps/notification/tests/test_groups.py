@@ -9,8 +9,6 @@ groups.py 单元测试 (BF-278)
 
 import re
 
-import pytest
-
 from apps.notification.groups import notification_group_name
 
 
@@ -67,7 +65,7 @@ class TestNotificationGroupNameHashPath:
         """hash 输出为 sha256 hex (64 字符 0-9a-f)"""
         jobcode = "h_hex_test"
         result = notification_group_name(jobcode)
-        hash_part = result[len("notifications_h_"):]
+        hash_part = result[len("notifications_h_") :]
         assert len(hash_part) == 64
         assert re.match(r"^[0-9a-f]{64}$", hash_part)
 
@@ -99,11 +97,11 @@ class TestNotificationGroupNameDisjointness:
         # 选取一个满足 fast-path 条件的工号
         jobcode = "safe_user_123"
         fast_result = notification_group_name(jobcode)
-        
+
         # 构造一个会走 hash 路径的相似工号
         hash_jobcode = "h_safe_user_123"
         hash_result = notification_group_name(hash_jobcode)
-        
+
         # 两者形态必不相交
         assert not fast_result.startswith("notifications_h_")
         assert hash_result.startswith("notifications_h_")

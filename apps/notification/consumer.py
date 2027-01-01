@@ -19,6 +19,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
 
 from apps.authusermanagement.models import AuthUser
+from apps.notification.groups import notification_group_name
 from core.error_reporting import capture_exception_safe, exception_type
 from core.request_context import _sanitize_trace_id, bind_request_context, reset_request_context
 
@@ -62,7 +63,8 @@ class NotificationConsumer(AsyncWebsocketConsumer):
     async def connect(self) -> None:
         """建立连接(先认证, 通过后加入用户专属通知组)"""
         self.jobcode = self.scope["url_route"]["kwargs"]["jobcode"]
-        self.group_name = f"notifications_{self.jobcode}"
+        # 【BF-278】群组名单源收敛(DR-1): 禁止裸拼接, 与 service 侧 group_send 同源
+        self.group_name = notification_group_name(self.jobcode)
 
         # 【R5-02 节流/合并】连接级状态: pong 固定窗口计数 + mark_read 合并缓冲
         self._pong_window_start = 0.0
@@ -276,3 +278,5 @@ class NotificationConsumer(AsyncWebsocketConsumer):
                 }
             )
         )
+        # 【BF-278】投递成功留痕（P7-1 #6 跨进程组播判据关键字）：ID 只进 message 文本，零 extra、禁 JWT
+        logger.info("WS notification delivered id=%s", event["data"].get("id"))

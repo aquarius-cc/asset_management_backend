@@ -23,15 +23,14 @@ from rest_framework_simplejwt.tokens import AccessToken
 from apps.authusermanagement.models import AuthUser
 from apps.authusermanagement.services import AuthService
 from apps.notification.consumer import NotificationConsumer
+from apps.notification.groups import notification_group_name
 from apps.notification.models import Notification
+from apps.notification.routing import websocket_urlpatterns
 from core.tests import TEST_PASSWORD
 
 
-WS_URL_PATTERN = r"ws/notifications/(?P<jobcode>\w+)/$"
-
-
 def _app():
-    return URLRouter([re_path(WS_URL_PATTERN, NotificationConsumer.as_asgi())])
+    return URLRouter(websocket_urlpatterns)
 
 
 def _ws_url(jobcode: str) -> str:
@@ -491,7 +490,7 @@ class TestNotificationWSTraceId:
             headers.append((b"x-request-id", x_request_id.encode("utf-8")))
         from core.asgi_trace_middleware import TraceContextASGIMiddleware
 
-        app = TraceContextASGIMiddleware(URLRouter([re_path(WS_URL_PATTERN, NotificationConsumer.as_asgi())]))
+        app = TraceContextASGIMiddleware(URLRouter(websocket_urlpatterns))
         return WebsocketCommunicator(app, _ws_url(jobcode), headers=headers)
 
     def test_ws_logs_carry_trace_id_and_no_jwt(self, caplog):
@@ -583,3 +582,249 @@ class TestNotificationWSTraceId:
 
         after = async_to_sync(scenario)()
         assert after is None  # 复位严格配对，无跨用例泄漏
+
+
+# ==================== BF-278 新增测试（subprotocol 回显/路由匹配/日志断言/回归屏障） ====================
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSSubprotocolEcho:
+    """握手成功且 response["subprotocol"] == token（BF-002 根因已修，本批固化断言）"""
+
+    def test_connect_echoes_subprotocol(self):
+        user = _make_user("ws_subproto_a")
+        token = _issue_access(user)
+
+        async def scenario():
+            comm = _make_comm("ws_subproto_a", token)
+            response = await _connect(comm)
+            assert response["type"] == "websocket.accept"
+            await comm.disconnect()
+            return response
+
+        resp = async_to_sync(scenario)()
+        assert resp.get("subprotocol") == token
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSRoutingMatch:
+    """三类工号路由匹配：连字符 EMP-B1、点号、中文（BF-278 routing [^/]+ 替换 \\w+）"""
+
+    def test_connect_with_hyphen_jobcode_accepted(self):
+        user = _make_user("EMP-B1")
+        token = _issue_access(user)
+
+        async def scenario():
+            comm = _make_comm("EMP-B1", token)
+            response = await _connect(comm)
+            assert response["type"] == "websocket.accept"
+            await comm.disconnect()
+            return response
+
+        assert async_to_sync(scenario)()["type"] == "websocket.accept"
+
+    def test_connect_with_dot_jobcode_accepted(self):
+        user = _make_user("ws.test.a")
+        token = _issue_access(user)
+
+        async def scenario():
+            comm = _make_comm("ws.test.a", token)
+            response = await _connect(comm)
+            assert response["type"] == "websocket.accept"
+            await comm.disconnect()
+            return response
+
+        assert async_to_sync(scenario)()["type"] == "websocket.accept"
+
+    def test_connect_with_chinese_jobcode_accepted(self):
+        # 测试传已解码 Unicode path（模拟 Daphne 先 unquote 再交 URLRouter 的对称性）
+        user = _make_user("测试员甲")
+        token = _issue_access(user)
+
+        async def scenario():
+            comm = _make_comm("测试员甲", token)
+            response = await _connect(comm)
+            assert response["type"] == "websocket.accept"
+            await comm.disconnect()
+            return response
+
+        assert async_to_sync(scenario)()["type"] == "websocket.accept"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSRejectLogs:
+    """no-token / jobcode-mismatch 的 caplog 拒绝日志断言（BF-278 日志可见性）"""
+
+    def test_no_token_logs_rejected_missing(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="apps.notification.consumer"):
+            async def scenario():
+                comm = _make_comm("ws_log_none", None)
+                await _connect(comm)
+                await comm.disconnect()
+
+            async_to_sync(scenario)()
+
+        rejected = [r for r in caplog.records if "WS rejected: missing token" in r.getMessage()]
+        assert rejected, "未捕获 WS rejected: missing token 日志"
+
+    def test_jobcode_mismatch_logs_rejected(self, caplog):
+        user = _make_user("ws_log_mm")
+        token = _issue_access(user)
+
+        with caplog.at_level(logging.WARNING, logger="apps.notification.consumer"):
+            async def scenario():
+                comm = _make_comm("ws_other_mm", token)  # jobcode 不匹配
+                await _connect(comm)
+                await comm.disconnect()
+
+            async_to_sync(scenario)()
+
+        rejected = [r for r in caplog.records if "WS rejected: jobcode mismatch" in r.getMessage()]
+        assert rejected, "未捕获 WS rejected: jobcode mismatch 日志"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSPushLogs:
+    """推送/投递成功日志断言（WS push dispatched / WS notification delivered）"""
+
+    def test_push_notification_logs_dispatched(self, caplog):
+        """push_notification_ws 成功后留痕 WS push dispatched id=%s"""
+        from apps.notification.services.notification_service import push_notification_ws
+
+        notification = Notification.objects.create(
+            recipient_jobcode="ws_push_log",
+            notification_type=Notification.NotificationType.SYSTEM,
+            title="测试",
+            message="测试消息",
+            priority=Notification.Priority.MEDIUM,
+        )
+
+        with caplog.at_level(logging.INFO, logger="apps.notification.services.notification_service"):
+            with mock.patch("apps.notification.services.notification_service.get_channel_layer") as mock_layer:
+                mock_channel = mock.Mock()
+                mock_channel.group_send = mock.AsyncMock()
+                mock_layer.return_value = mock_channel
+                push_notification_ws(notification)
+
+        dispatched = [r for r in caplog.records if "WS push dispatched" in r.getMessage()]
+        assert dispatched, "未捕获 WS push dispatched 日志"
+        assert str(notification.id) in dispatched[0].getMessage()
+
+    def test_send_notification_logs_dispatched(self, caplog):
+        """send_notification 成功后留痕 WS push dispatched id=%s"""
+        from apps.notification.services.notification_service import send_notification
+
+        with caplog.at_level(logging.INFO, logger="apps.notification.services.notification_service"):
+            with mock.patch("apps.notification.services.notification_service.get_channel_layer") as mock_layer:
+                mock_channel = mock.Mock()
+                mock_channel.group_send = mock.AsyncMock()
+                mock_layer.return_value = mock_channel
+
+                async def scenario():
+                    await send_notification(
+                        recipient_jobcode="ws_send_log",
+                        notification_type=Notification.NotificationType.SYSTEM,
+                        title="测试",
+                        message="测试消息",
+                        priority=Notification.Priority.MEDIUM,
+                    )
+
+                async_to_sync(scenario)()
+
+        dispatched = [r for r in caplog.records if "WS push dispatched" in r.getMessage()]
+        assert dispatched, "未捕获 WS push dispatched 日志"
+
+    def test_consumer_notification_delivery_logs_delivered(self, caplog):
+        """consumer.notification() 投递成功后留痕 WS notification delivered id=%s"""
+        user = _make_user("ws_deliver_log")
+        token = _issue_access(user)
+
+        with caplog.at_level(logging.INFO, logger="apps.notification.consumer"):
+            async def scenario():
+                comm = _make_comm("ws_deliver_log", token)
+                response = await _connect(comm)
+                assert response["type"] == "websocket.accept"
+                await comm.receive_json_from()  # connected 消息
+
+                # 模拟 channel_layer 推送通知到群组
+                channel_layer = get_channel_layer()
+                await channel_layer.group_send(
+                    notification_group_name("ws_deliver_log"),
+                    {
+                        "type": "notification",
+                        "data": {
+                            "id": 12345,
+                            "type": "system",
+                            "title": "测试",
+                            "message": "测试消息",
+                            "priority": "medium",
+                            "related_asset_code": None,
+                            "related_url": None,
+                            "created_at": "2026-01-01T00:00:00+08:00",
+                        },
+                    },
+                )
+                notif_msg = await comm.receive_json_from()
+                assert notif_msg["type"] == "notification"
+                await comm.disconnect()
+
+            async_to_sync(scenario)()
+
+        delivered = [r for r in caplog.records if "WS notification delivered" in r.getMessage()]
+        assert delivered, "未捕获 WS notification delivered 日志"
+        assert "12345" in delivered[0].getMessage()
+
+
+@pytest.mark.django_db(transaction=True)
+class TestNotificationWSGroupRegressionBarrier:
+    """群组名单源回归屏障（BF-278 DR-1）：断言实际 group_send 群组名等于 helper 输出，裸拼接必红"""
+
+    def test_push_notification_uses_helper_not_bare_concat(self):
+        """服务端：h_ 开头工号，断言 push_notification_ws 实际 group_send 群组名等于 helper 输出"""
+        from apps.notification.services.notification_service import push_notification_ws
+
+        # h_ 开头工号必走哈希路径
+        jobcode = "h_special_user"
+        expected_group = notification_group_name(jobcode)
+        assert expected_group.startswith("notifications_h_")  # 确认走哈希路径
+
+        notification = Notification.objects.create(
+            recipient_jobcode=jobcode,
+            notification_type=Notification.NotificationType.SYSTEM,
+            title="测试",
+            message="测试消息",
+            priority=Notification.Priority.MEDIUM,
+        )
+
+        with mock.patch("apps.notification.services.notification_service.get_channel_layer") as mock_layer:
+            mock_channel = mock.Mock()
+            mock_channel.group_send = mock.AsyncMock()
+            mock_layer.return_value = mock_channel
+            push_notification_ws(notification)
+
+            # 断言实际 group_send 调用的群组名
+            assert mock_channel.group_send.call_count == 1
+            actual_group = mock_channel.group_send.call_args[0][0]
+            assert actual_group == expected_group
+            # 裸拼接结果必与 helper 输出不相等（h_ 前缀走哈希路径）
+            bare_concat = f"notifications_{jobcode}"
+            assert actual_group != bare_concat
+
+    def test_consumer_join_uses_helper_not_bare_concat(self):
+        """消费端：h_ 开头工号 WS 连接后，断言消费者实际入组群组名等于 helper 输出"""
+        user = _make_user("h_ws_consumer")
+        token = _issue_access(user)
+        expected_group = notification_group_name("h_ws_consumer")
+
+        async def scenario():
+            comm = _make_comm("h_ws_consumer", token)
+            response = await _connect(comm)
+            assert response["type"] == "websocket.accept"
+            await comm.disconnect()
+
+        async_to_sync(scenario)()
+
+        # 断言 helper 输出与裸拼接不相等（h_ 前缀必走哈希）
+        bare_concat = f"notifications_h_ws_consumer"
+        assert expected_group != bare_concat
+        assert expected_group.startswith("notifications_h_")

@@ -93,6 +93,10 @@ class TestConsoleLogFormat:
         assert self.logging_cfg["handlers"]["file"]["formatter"] == "json"
         assert "trace_id" in self.logging_cfg["handlers"]["file"]["filters"]
 
+    def test_apps_notification_logger_entry_form(self):
+        """BF-278 静态锚：production.LOGGING["loggers"]["apps.notification"] == {"level": "INFO"}（整条 entry 相等）"""
+        assert self.logging_cfg["loggers"]["apps.notification"] == {"level": "INFO"}
+
 
 class TestRootLogger:
     """root logger 已配置,第三方库日志走 JSON console"""

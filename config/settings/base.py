@@ -390,6 +390,9 @@ LOGGING: dict[str, Any] = {
             "level": "INFO",  # production.py 覆写为 WARNING（更严，不回退）
         },
         "frontend.error": {"handlers": ["file"], "level": "INFO", "propagate": False},
+        # 【BF-278】WS 通知日志可见性：不挂 handler、propagate 默认 True，经 root console/file 落盘。
+        # root 的 WARNING 级别不拦截已传播记录（级别检查仅发生在发出 logger）。
+        "apps.notification": {"level": "INFO"},
     },
     "root": {"handlers": ["console", "file"], "level": "WARNING"},
 }

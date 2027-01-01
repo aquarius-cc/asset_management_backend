@@ -427,3 +427,27 @@ class TestOperationLogFailureBehavior:
         assert "exception_type=RuntimeError" in msg
         for leak in ("s3cr3t", "db:5432", "业务值", secret_fixture):
             assert leak not in msg
+
+
+# ==================== BF-278 运行时锚（默认测试 settings 继承 base LOGGING） ====================
+
+
+class TestNotificationLoggerRuntimeLevel:
+    """BF-278 运行时行为锚：默认测试 settings（development 经 base 继承）下 apps.notification logger 真实生效"""
+
+    def test_apps_notification_consumer_logger_effective_level_is_info(self):
+        """logging.getLogger("apps.notification.consumer").getEffectiveLevel() == logging.INFO
+        
+        运行时锚证明 base.py 新增的 "apps.notification": {"level": "INFO"} 经 Django dictConfig
+        真实生效——子 logger 无显式级别，继承父级 apps.notification 的 INFO。
+        注意：本断言在默认测试 settings（pytest.ini: DJANGO_SETTINGS_MODULE=config.settings.development）下执行，
+        development.py 经 from .base import * 继承 LOGGING，无覆写——非 production settings 断言。
+        """
+        logger = logging.getLogger("apps.notification.consumer")
+        assert logger.getEffectiveLevel() == logging.INFO
+
+    def test_apps_notification_logger_no_handlers_propagate_true(self):
+        """apps.notification logger 不挂 handler、propagate 默认 True（经 root console/file 落盘）"""
+        logger = logging.getLogger("apps.notification")
+        assert len(logger.handlers) == 0  # 不挂 handler
+        assert logger.propagate is True  # 传播至 root

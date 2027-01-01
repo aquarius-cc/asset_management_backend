@@ -15,6 +15,7 @@ from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
 from django.db import transaction
 
+from apps.notification.groups import notification_group_name
 from apps.notification.models import Notification
 from core.error_reporting import exception_type
 from core.metrics import NOTIFICATION_DEAD_LETTER
@@ -35,7 +36,7 @@ def push_notification_ws(notification: Notification) -> None:
         if channel_layer is None:
             raise RuntimeError("channel layer 未配置")
         async_to_sync(channel_layer.group_send)(
-            f"notifications_{notification.recipient_jobcode}",
+            notification_group_name(notification.recipient_jobcode),
             {
                 "type": "notification",
                 "data": {
@@ -50,6 +51,8 @@ def push_notification_ws(notification: Notification) -> None:
                 },
             },
         )
+        # 【BF-278】推送成功留痕（P7-1 #6 判据关键字）：ID 只进 message 文本，零 extra、禁 JWT
+        logger.info("WS push dispatched id=%s", notification.id)
     except Exception as e:
         logger.warning("WebSocket 推送失败(通知已持久化): %s", exception_type(e))
 
@@ -241,7 +244,7 @@ async def send_notification(
         if channel_layer is None:
             raise RuntimeError("channel layer 未配置")
         await channel_layer.group_send(
-            f"notifications_{recipient_jobcode}",
+            notification_group_name(recipient_jobcode),
             {
                 "type": "notification",
                 "data": {
@@ -256,6 +259,8 @@ async def send_notification(
                 },
             },
         )
+        # 【BF-278】推送成功留痕（P7-1 #6 判据关键字）：ID 只进 message 文本，零 extra、禁 JWT
+        logger.info("WS push dispatched id=%s", notification.id)
     except Exception as e:
         logger.warning("WebSocket 推送失败(通知已持久化): %s", exception_type(e))
 

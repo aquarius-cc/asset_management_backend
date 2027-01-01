@@ -437,7 +437,7 @@ class TestNotificationLoggerRuntimeLevel:
 
     def test_apps_notification_consumer_logger_effective_level_is_info(self):
         """logging.getLogger("apps.notification.consumer").getEffectiveLevel() == logging.INFO
-        
+
         运行时锚证明 base.py 新增的 "apps.notification": {"level": "INFO"} 经 Django dictConfig
         真实生效——子 logger 无显式级别，继承父级 apps.notification 的 INFO。
         注意：本断言在默认测试 settings（pytest.ini: DJANGO_SETTINGS_MODULE=config.settings.development）下执行，
